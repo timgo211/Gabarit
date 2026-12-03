@@ -30,7 +30,9 @@ export const BUTTONS = Object.freeze({ from: 0.45, to: 0.85, size: 48, min: 40, 
  * Pastille de la rue (v53) : juste sous le repère du véhicule (60 px, centré sur sa position), centrée sur lui.
  * GAP : écart sous le repère ; HEIGHT : hauteur réservée à la pastille (une ligne) ; MARGIN : écart aux autres éléments.
  */
-export const ROAD_PILL = Object.freeze({ ICON_HALF: 30, GAP: 8, HEIGHT: 40, MARGIN: 8 });
+export const ROAD_PILL = Object.freeze({ ICON_HALF: 30, GAP: 8, HEIGHT: 40, MARGIN: 8, HEIGHT_TWO: 62 });
+// v94 : HEIGHT_TWO = pastille sur 2 lignes (nom long : 2 × 1,2 × 1,05 rem ≈ 40 px + marges 12 px, arrondi large pour
+// une police système agrandie) ; seulement si elle reste au-dessus du panneau du bas.
 /** Place réservée sous la pastille (px) : panneau du bas et mention du bas en portrait, marge et mention en paysage. */
 export const PILL_ROOM = Object.freeze({ portrait: 150, landscape: 40 });
 /** Tracé parcouru (gris) : redessiné tous les 25 m, seulement en roulant (≥ 3 km/h, comme la flèche). */
@@ -54,11 +56,12 @@ export function bannerText(maneuver) {
 }
 
 /**
- * Ligne de sortie du bandeau (v53) : écusson de la route suivie (numéro du nom d'étape ORS, roadLabel) et « Sortie 12 ·
+ * Ligne de sortie du bandeau (v53) : écusson de la route suivie (v94 : view.roadBadge, route sous le camion de
+ * road-geo.js ; avant : numéro du nom d'étape ORS) et « Sortie 12 ·
  * Vallorbe » (m.exit, directions.js : bretelle unique au cap cohérent, un seul nœud de sortie). Rien sans sortie
  * connue ; élément manquant caché. Jamais dit (voix inchangée, règle 11b).
  * @param {{ exit?:{ ref?:string, name?:string }|null }|null} maneuver vue du moteur
- * @param {string|null} roadName route actuelle (view.roadName)
+ * @param {string|null} roadName écusson de la route actuelle (view.roadBadge ; un nom d'étape marche aussi)
  * @returns {{ badges:object[], text:string }|null}
  */
 export function exitLine(maneuver, roadName) {
@@ -278,15 +281,22 @@ export function speedStatus(kmh, limitKmh = null, source = null, ambiguous = fal
  */
 export function roadPillBox({ vx, vy, leftLimit = 0, colLeft, sheetTop, speedo = null, buttonsTop = null }) {
   const top = Math.round(vy + ROAD_PILL.ICON_HALF + ROAD_PILL.GAP);
+  const widthFor = (bottom) => {
+    let left = leftLimit;
+    if (speedo && speedo.top < bottom && speedo.bottom > top) left = Math.max(left, speedo.right);
+    // Colonne de boutons : seulement si elle descend jusqu'à la pastille.
+    const right = buttonsTop === null || buttonsTop < bottom ? colLeft : Infinity;
+    const room = Math.min(vx - left, right - vx) - ROAD_PILL.MARGIN;
+    return Math.max(0, Math.round(2 * Math.min(room, 10000)));
+  };
   const bottom = top + ROAD_PILL.HEIGHT;
-  let left = leftLimit;
-  if (speedo && speedo.top < bottom && speedo.bottom > top) left = Math.max(left, speedo.right);
-  // Colonne de boutons : seulement si elle descend jusqu'à la pastille.
-  const right = buttonsTop === null || buttonsTop < bottom ? colLeft : Infinity;
-  const room = Math.min(vx - left, right - vx) - ROAD_PILL.MARGIN;
-  const maxWidth = Math.max(0, Math.round(2 * Math.min(room, 10000)));
+  const maxWidth = widthFor(bottom);
   const fits = bottom + ROAD_PILL.MARGIN <= sheetTop && maxWidth >= 80;
-  return { left: Math.round(vx), top, maxWidth, fits };
+  // v94 : 2 lignes seulement au-dessus du panneau du bas, largeur bornée sur toute leur hauteur (compteur, boutons).
+  const bottomTwo = top + ROAD_PILL.HEIGHT_TWO;
+  const maxWidthTwo = widthFor(bottomTwo);
+  const twoLines = fits && bottomTwo + ROAD_PILL.MARGIN <= sheetTop && maxWidthTwo >= 80;
+  return { left: Math.round(vx), top, maxWidth, fits, maxWidthTwo, twoLines };
 }
 
 /** Flèches sur le tracé (v53) : chevrons cachés en deçà du zoom 13 (trop serrés), espacés de 90 px. */

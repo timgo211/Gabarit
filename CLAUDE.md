@@ -132,6 +132,8 @@ adresse d'import unique = compteur, jamais `Date.now()`.
   (étape nommée jamais réécrite), 15 m, cap ≤ 30° modulo 180°, séries ≥ 300 m, ambigu = inconnu, copie simplifiée > 3 m
   = désactivé ; règles fondées sur la ref (week-end IdF, AURA), ligne A/N de la fiche et diagnostic, jamais le « Recommandé » ni le
   calcul ; « à vérifier », jamais dit. « Copier la réponse ORS » (diagnostic) à l'arrêt seulement, mémoire seulement.
+  v94 (`road-geo.js`) : seule exception, l'écusson de la pastille et de la ligne de sortie suit la route sous le camion
+  (geoRoadsAll, calculé 1,5 s après « Démarrer » / le recalcul) ; contredit ou ambigu = aucun écusson ; copie absente = v93.
 - Points sensibles (PR 3b, v74, `sensitive-points.js`, copie `data/points-sensibles/` des fiches d'audit, jamais
   précachée) : interdictions (arrêté, ou Bison Futé marqué), hauteurs basses (≤ véhicule, marge 0), tunnels sans
   hauteur ; point sans cap écarté ; aucun pont (alerte 12a seule) ; fiche et carte à l'arrêt, jamais dit ; source citée.

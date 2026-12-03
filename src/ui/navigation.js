@@ -39,13 +39,13 @@ import {
   startNavigation, updateNavigation, rerouteDone, rerouteFailed, gpsLost, fixFromPosition, requestReroute, overviewBbox,
   remainingStops, tripSoFar,
   setNavigationAreas, setNavigationWind, setNavigationTunnels, setNavigationCountries, setNavigationAccess, setNavigationSpeeds, setNavigationDirections, setNavigationPlaces, setNavigationLanes, markStopAsWork, NAV, setNavigationReports, markReport,
-  resumeNavigation,
+  resumeNavigation, setNavigationAxes,
 } from '../lib/navigation.js';
 import {
   systemAlert, guidanceAlerts, splitAlerts, parkedState, followPadding, buttonColumn, speedStatus, traveledUpdate,
   traveledCoords, bannerText, exitLine, maneuverMarks, isLandscape, areaListBox, roadPillBox, LANDSCAPE_COLUMN,
 } from '../lib/nav-layout.js';
-import { roadLabel, keepRefsTogether } from '../lib/road-badge.js';
+import { roadLabel, keepRefsTogether, shortStreet } from '../lib/road-badge.js';
 import { describeNextArea, nextAreasChanged, areaRowsPlan, AREA_LIST } from '../lib/areas-route.js';
 import { avoidForReroute } from '../lib/zfe.js';
 import { tollText } from '../lib/route-options.js';
@@ -60,6 +60,8 @@ import { ERROR_KINDS } from '../lib/ors-errors.js';
 const RECENTER_AFTER_MS = 15000;
 const RECENTER_MIN_KMH = NAV.OFF_ROUTE_MIN_SPEED * 3.6;
 const SIM_TICK_MS = 1000;
+/** v94 : délai du calcul des routes retrouvées (écusson de la pastille) après « Démarrer » ou un recalcul. */
+const AXES_DELAY_MS = 1500;
 const RELEASE_SCREEN_AFTER_ARRIVAL_MS = 120000;
 /** Décompte du temps de conduite enregistré au plus toutes les 15 s (une position par seconde). */
 const SAVE_DRIVING_MS = 15000;
@@ -490,8 +492,8 @@ export function createNavigation(ctx) {
     });
     ui.road.style.left = `${pill.left}px`;
     ui.road.style.top = `${pill.top}px`;
-    ui.road.style.maxWidth = `${pill.maxWidth}px`;
     s.roadFits = pill.fits;
+    s.pill = pill; // v94 : largeur sur 1 ou 2 lignes, posée par fitRoad
     const room = Math.min(vx - (land ? columnRight : 0), colLeft - vx) - 16;
 
     // Liste des aires (phase 2d) : portrait, au-dessus du compteur, 40 % de la hauteur au plus, jamais sur la pile du
@@ -524,24 +526,52 @@ export function createNavigation(ctx) {
   }
 
   /**
-   * Pastille de la rue : seulement en suivi, détails fermés. v53 : écusson du numéro de route à gauche (roadLabel,
-   * couleurs réglementaires de road-badge.js), puis le nom ; sans numéro, le nom seul.
+   * Pastille de la rue : seulement en suivi, détails fermés. v53 : écusson du numéro de route à gauche (couleurs
+   * réglementaires de road-badge.js), puis le nom ; sans numéro, le nom seul. v94 : écusson de la route sous le camion
+   * (view.roadBadge, road-geo.js) ; nom long : entier sur une ligne, sinon abrégé (« Rte »…), sinon abrégé sur 2 lignes
+   * (si la place sous le véhicule le permet), sinon écusson seul ; sans écusson, jamais un mot coupé à quelques lettres
+   * (pastille cachée plutôt que « Rou… »).
    */
   function renderRoad() {
-    const name = s?.view?.roadName ?? '';
-    if (ui.road.dataset.key !== name) {
-      ui.road.dataset.key = name;
-      const label = roadLabel(name);
-      const street = keepRefsTogether(label.street);
-      const text = document.createElement('span');
-      text.className = 'nav-road-text';
-      text.textContent = street;
-      ui.road.replaceChildren(...label.badges.slice(0, 1).map(badgeSpan), ...(street ? [text] : []));
-      ui.road.setAttribute('aria-label', name);
-    }
+    const badge = s?.view?.roadBadge ?? null;
+    const street = s?.view?.roadStreet ?? '';
     // Portrait, ou paysage avec la liste sur la carte : elle couvre le véhicule.
     const listOver = !!s?.areasOpen && (!root.classList.contains('land') || !!s.areasInMap);
-    ui.road.hidden = !name || !s?.follow || s.detailsOpen || s.searchOpen || listOver || !ui.toast.hidden || s.roadFits === false;
+    const hide = (!badge && !street) || !s?.follow || s.detailsOpen || s.searchOpen || listOver || !ui.toast.hidden
+      || s.roadFits === false;
+    if (hide) { ui.road.hidden = true; return; }
+    const p = s.pill ?? { maxWidth: 10000, maxWidthTwo: 10000, twoLines: false };
+    const key = `${badge ?? ''}|${street}|${p.maxWidth}|${p.maxWidthTwo}|${p.twoLines}`;
+    if (ui.road.dataset.key !== key) {
+      ui.road.dataset.key = key;
+      ui.road.hidden = false; // mesurée affichée
+      s.roadShown = fitRoad(badge, street, p);
+    }
+    ui.road.hidden = !s.roadShown;
+  }
+
+  /** v94 : contenu de la pastille selon la place ; false = rien de lisible à montrer. */
+  function fitRoad(badge, street, p) {
+    const badges = roadLabel(badge ?? '').badges.slice(0, 1).map(badgeSpan);
+    const text = document.createElement('span');
+    text.className = 'nav-road-text';
+    ui.road.setAttribute('aria-label', [badge, street].filter(Boolean).join(' ').replace(/\u00a0/g, ' '));
+    const set = (t, two) => {
+      ui.road.classList.toggle('two', two);
+      ui.road.style.maxWidth = `${two ? p.maxWidthTwo : p.maxWidth}px`;
+      text.textContent = keepRefsTogether(t);
+      ui.road.replaceChildren(...badges, ...(t ? [text] : []));
+      return !t || (text.scrollWidth <= text.clientWidth + 1 && text.scrollHeight <= text.clientHeight + 1);
+    };
+    if (set(street, false)) return badges.length > 0 || street !== '';
+    const short = shortStreet(street);
+    if (short !== street && set(short, false)) return true;
+    if (p.twoLines && set(short, true)) return true;
+    if (badges.length) return set('', false);
+    // Sans écusson : 2 lignes coupées à la fin (« … ») seulement si aucun mot n'est plus large que la pastille.
+    if (!p.twoLines) return false;
+    set(short, true);
+    return text.scrollWidth <= text.clientWidth + 1;
   }
 
   // ───────── Rendu d'une position ─────────
@@ -559,7 +589,7 @@ export function createNavigation(ctx) {
       setIcon(view.maneuver.icon);
       setStat(ui.dist, formatNavDistance(view.maneuver.distance));
       setBanner(bannerText(view.maneuver));
-      renderExit(exitLine(view.maneuver, view.roadName));
+      renderExit(exitLine(view.maneuver, view.roadBadge)); // v94 : route sous le camion (road-geo.js)
       renderThen(view.then);
       renderLanes(lanesRow(view.maneuver));
     } else {
@@ -831,6 +861,7 @@ export function createNavigation(ctx) {
       if (s !== session) return; // guidage arrêté entre-temps
       const done = rerouteDone(s.state, route, stops);
       s.state = done.state;
+      scheduleAxes(); // v94 : routes retrouvées du nouveau tracé, hors du recalcul
       s.error = '';
       s.doneAlong = null;
       ctx.map.showRoute(route.coordinates, route.bbox, { fit: false });
@@ -992,7 +1023,7 @@ export function createNavigation(ctx) {
   function start({
     route, params, vehicle, simulate = null, areas = null, announceAreas = false, rules = null,
     driving = null, driveVoice = true, wind = null, windGust, windVoice = true, speeds = null, directions = null,
-    places = null, lanes = null, resume = null, carry = null, tripFrom = '', reports = null,
+    places = null, lanes = null, resume = null, carry = null, tripFrom = '', reports = null, axes = null,
   }) {
     if (s) stop();
     const now = Date.now();
@@ -1002,6 +1033,7 @@ export function createNavigation(ctx) {
       stops: params.stops ?? [], // v55
       carry: simulate ? null : carry, tripFrom, // v56 : historique
       reports, // phase 3a : { list, voice }
+      axes, // v94 : copie data/axes-osm/ ; routes retrouvées calculées après « Démarrer » (scheduleAxes)
     });
     s = {
       // Simulation : fausse position, le vrai décompte de conduite n'est ni lu ni modifié.
@@ -1016,12 +1048,14 @@ export function createNavigation(ctx) {
       searchOpen: false, detailsOpen: false,
       sim: simulate ? createSimulator(route.coordinates, { speedKmh: simulate.speedKmh }) : null,
       watchId: null, simTimer: null, signalTimer: null, recenterTimer: null, releaseTimer: null,
-      searchTimer: null, confirmTimer: null, toastTimer: null,
+      searchTimer: null, confirmTimer: null, toastTimer: null, axesTimer: null,
+      pill: null, roadShown: false,
     };
     app.classList.add('navigating');
     root.hidden = false;
     ui.sim.hidden = !s.sim;
     ui.road.hidden = true;
+    ui.road.dataset.key = ''; // v94 : pastille remesurée (roadShown remis à false)
     ui.search.hidden = true;
     ui.details.hidden = true;
     ui.confirm.hidden = true;
@@ -1083,6 +1117,22 @@ export function createNavigation(ctx) {
       return;
     }
     s.signalTimer = setInterval(checkSignal, 1000);
+    scheduleAxes(); // v94 : jamais dans le geste « Démarrer »
+  }
+
+  /**
+   * v94 : routes retrouvées par la géométrie sur le tracé suivi (setNavigationAxes) : ≈ 0,1 s par 1 000 km sur un PC
+   * (mesure du 03/12/2026), plus sur la tablette ; donc 1,5 s après « Démarrer » ou le recalcul, jamais dans le geste ni
+   * dans le traitement d'une position. D'ici là, pastille comme en v93 (étape ORS).
+   */
+  function scheduleAxes() {
+    if (!s) return;
+    clearTimeout(s.axesTimer);
+    const session = s;
+    s.axesTimer = setTimeout(() => {
+      if (s !== session) return;
+      s.state = setNavigationAxes(s.state, s.state.axesData);
+    }, AXES_DELAY_MS);
   }
 
   function stop(message) {
@@ -1093,7 +1143,7 @@ export function createNavigation(ctx) {
     if (session.watchId !== null) navigator.geolocation.clearWatch(session.watchId);
     clearInterval(session.simTimer);
     clearInterval(session.signalTimer);
-    for (const t of ['recenterTimer', 'releaseTimer', 'searchTimer', 'confirmTimer', 'toastTimer', 'areasTimer']) clearTimeout(session[t]);
+    for (const t of ['recenterTimer', 'releaseTimer', 'searchTimer', 'confirmTimer', 'toastTimer', 'areasTimer', 'axesTimer']) clearTimeout(session[t]);
     ctx.map.highlightArea?.(null);
     ctx.voice.cancel();
     ctx.wakeLock.disable();
@@ -1333,6 +1383,15 @@ export function createNavigation(ctx) {
     setLanes(data) {
       if (!s) return;
       s.state = setNavigationLanes(s.state, data);
+    },
+    /**
+     * v94 : copie data/axes-osm/ arrivée ou complétée après « Démarrer » ou au recalcul ({ data, tolerance } ou null) :
+     * routes retrouvées recalculées hors du geste (scheduleAxes).
+     */
+    setAxes(axes) {
+      if (!s) return;
+      s.state = { ...s.state, axesData: axes?.data ? axes : null };
+      scheduleAxes();
     },
     /** Cases de data/vitesses-osm/ arrivées après « Démarrer » ou au recalcul (phase 11a) : limites recalculées. */
     setSpeeds(data) {

@@ -629,7 +629,8 @@ input[type="checkbox"], input[type="radio"] { width: 28px; height: 28px; accent-
 }
 
 /* Pastille de la rue en cours, juste sous le véhicule (v53, posée par layoutGuidance / roadPillBox) : écusson du
-   numéro de route (couleurs réglementaires) puis le nom, une ligne, « … » si trop long. */
+   numéro de route (couleurs réglementaires) puis le nom, une ligne. v94 : nom trop long → abrégé, puis 2 lignes
+   (.two, coupées entre les mots), sinon écusson seul (fitRoad) ; jamais « Rou… ». */
 .nav-road {
   position: absolute; transform: translate(-50%, 0); max-width: calc(100% - 2 * var(--round) - 48px);
   display: flex; align-items: center; gap: 0; padding: 6px 16px; border-radius: 999px; font-weight: 800; font-size: 1.05rem;
@@ -639,6 +640,11 @@ input[type="checkbox"], input[type="radio"] { width: 28px; height: 28px; accent-
 .nav-road[hidden] { display: none; }
 .nav-road .nav-badge { flex: 0 0 auto; }
 .nav-road-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav-road.two { white-space: normal; border-radius: 20px; }
+.nav-road.two .nav-road-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2;
+  overflow-wrap: normal; word-break: normal; hyphens: none;
+}
 
 /* Boutons ronds : colonne de droite 48 px, 40 px au moins (v53, --round posé par layoutGuidance) ; panneau du bas
    64 px (56 px en écran bas). */

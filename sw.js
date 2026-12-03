@@ -80,6 +80,7 @@ const APP_FILES = [
   './src/lib/nav-anim.js',
   './src/lib/nav-layout.js',
   './src/lib/road-badge.js',
+  './src/lib/road-geo.js',
   './src/lib/sun.js',
   './src/lib/nav-geo.js',
   './src/lib/nav-guidance.js',

@@ -10,6 +10,9 @@
 // Usage : avertissements seulement. Le calcul d'itinéraire (ORS seul moteur), l'ordre des fiches et le « Recommandé »
 // (road-class.js, pickRecommendedIndex) ne lisent jamais ce repli. Une étape nommée par ORS n'est jamais réécrite :
 // seules les étapes sans nom ni référence reçoivent la référence retrouvée. Toujours « à vérifier ».
+// v94 (exception d'affichage) : l'écusson de la pastille de la rue et de la ligne de sortie du guidage suit la route
+// retrouvée sur TOUS les tronçons (geoRoadsAll, road-geo.js) ; le nom d'étape lui-même (voix, historique, fiche, part
+// A/N, « Recommandé ») reste celui d'ORS.
 //
 // Méthode : celle déjà éprouvée en phase 5h ter (hgv-tolls-geo.js) :
 // - un point du tracé tous les 50 m ;
