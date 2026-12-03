@@ -9,8 +9,10 @@
 import { prepareLine, locateOnLine, segmentBearing, bearing as bearingTo, haversine, pointAt } from './nav-geo.js';
 import {
   buildManeuvers, nextManeuver, stageToAnnounce, announcementText, arrivedText, maneuverText, maneuverIcon,
-  firstManeuverIndex, isDepart, STEP_TYPES, UTURN_SAFE_TEXT, THEN_MAX_GAP_M, currentRoadName, STOP_REACHED_TEXT,
+  firstManeuverIndex, isDepart, STEP_TYPES, UTURN_SAFE_TEXT, THEN_MAX_GAP_M, currentRoadName, currentStep, STOP_REACHED_TEXT,
 } from './nav-guidance.js';
+import { geoRoadsAll } from './axis-match.js';
+import { roadUnderTruck } from './road-geo.js';
 import { ERROR_KINDS } from './ors-errors.js';
 import { placeAlongRoute, nextAreas, areaToAnnounce, announceAreaText, AREAS } from './areas-route.js';
 import { zfeAlongRoute, guidanceZfe } from './zfe.js';
@@ -285,7 +287,7 @@ function placeSpeeds(ctx, rules, route) {
 export function startNavigation(route, {
   destination = null, now = 0, areas = null, announceAreas = false, rules = null,
   driving = null, driveVoice = true, wind = null, windGust = undefined, windVoice = true, speeds = null, directions = null,
-  places = null, lanes = null, stops = [], carry = null, tripFrom = '', reports = null,
+  places = null, lanes = null, stops = [], carry = null, tripFrom = '', reports = null, axes = null,
 } = {}) {
   const speedCtx = { data: speeds?.data ?? null, voice: speeds?.voice === true };
   const prepared = prepareRoute(route, directions, places, lanes);
@@ -327,6 +329,11 @@ export function startNavigation(route, {
     directionsData: directions ?? null,
     placesData: places ?? null,
     lanesData: lanes ?? null,
+    // v94 : copie data/axes-osm/ ({ data, tolerance }) ; écusson de la route sous le camion calculé APRÈS « Démarrer »
+    // (setNavigationAxes, jamais dans le geste : ≈ 0,1 s par 1 000 km sur un PC, plus sur la tablette).
+    axesData: axes?.data ? axes : null,
+    roadGeo: null,
+    roadGeoSource: null,
     route: prepared,
     source: route,
     areaPool: Array.isArray(areas) ? areas : [],
@@ -667,6 +674,11 @@ export function updateNavigation(state, fix) {
     /** Nom de la route en cours (étape ORS), seulement sur l'itinéraire. */
     roadName: onRoute && !s.arrived ? currentRoadName(maneuvers, line.cum, loc.along) : null,
     /**
+     * v94 : écusson et nom de la route sous le camion (pastille, ligne de sortie) : géométrie de la copie des axes,
+     * sinon étape ORS (road-geo.js) ; affichage seulement, jamais dit.
+     */
+    ...roadView(s, maneuvers, line, loc, onRoute && !s.arrived),
+    /**
      * Les 15 prochaines aires du sens de circulation (phase 9, liste de la phase 2d) : nom, distance, temps (s)
      * jusqu'à l'aire, places PL, source officielle, position.
      */
@@ -809,6 +821,29 @@ export function setNavigationCountries(state, countries) {
   return { ...state, rules, borders: placeBorders(rules, state.source) };
 }
 
+/** v94 : pastille et ligne de sortie (road-geo.js) ; géométrie utilisée seulement si calculée pour ce tracé. */
+function roadView(s, maneuvers, line, loc, shown) {
+  if (!shown) return { roadBadge: null, roadStreet: '' };
+  const step = currentStep(maneuvers, line.cum, loc.along);
+  const name = typeof step?.name === 'string' && step.name.trim() !== '-' ? step.name : '';
+  const geo = s.roadGeo && s.roadGeoSource === s.source ? s.roadGeo : null;
+  const r = roadUnderTruck({ name, stepStart: step?.startIndex ?? null }, loc.segIndex, geo);
+  return { roadBadge: r.badge, roadStreet: r.street };
+}
+
+/**
+ * v94 : copie data/axes-osm/ arrivée ou complétée (après « Démarrer », au recalcul) : routes retrouvées par la
+ * géométrie sur tous les tronçons du tracé suivi (geoRoadsAll, mémorisé par tracé et par copie). Copie absente ou
+ * illisible → null : pastille comme en v93 (étape ORS).
+ * @param {{ data:{ lines:object[] }, tolerance:number|null }|null} axes
+ */
+export function setNavigationAxes(state, axes) {
+  if (!state) return state;
+  const axesData = axes?.data ? axes : null;
+  const geo = axesData ? geoRoadsAll(state.source, axesData.data, { copyTolerance: axesData.tolerance ?? null }) : null;
+  return { ...state, axesData, roadGeo: geo?.status === 'ok' ? geo : null, roadGeoSource: state.source };
+}
+
 /** Cases de data/vitesses-osm/ arrivées ou complétées après « Démarrer » (phase 11a) : limites recalculées sur le tracé. */
 export function setNavigationSpeeds(state, data) {
   if (!state) return state;
@@ -896,6 +931,8 @@ export function rerouteDone(state, route, stops = null) {
     drivenBefore: (state.drivenBefore ?? 0) + (isNum(state.along) ? state.along : 0), // v56 : historique
     route: prepared,
     source: route,
+    roadGeo: null, // v94 : recalculé hors du recalcul (setNavigationAxes) ; d'ici là, étape ORS
+    roadGeoSource: null,
     areas: placeAreas(state.areaPool, route),
     reports: placeReports(state.reportPool, route), // phase 3a ; déjà dits : gardés (une fois par passage)
     zfe: placeZfe(state.rules, route, state.lastFixAt ?? state.startedAt),

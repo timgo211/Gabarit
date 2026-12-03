@@ -122,6 +122,21 @@ test('pastille de la rue (v53) : sous le véhicule, centrée, bornée par le com
   assert.equal(l.maxWidth, 2 * (560 - 360 - ROAD_PILL.MARGIN));
 });
 
+test('v94 : pastille sur 2 lignes seulement au-dessus du panneau du bas, largeur bornée sur les 2 lignes', () => {
+  const top = 702 + ROAD_PILL.ICON_HALF + ROAD_PILL.GAP;
+  // Assez de place : 2 lignes permises ; compteur plus bas que la 1re ligne mais à hauteur de la 2e → borne la largeur.
+  const p = roadPillBox({ vx: 206, vy: 702, colLeft: 364, sheetTop: 900, speedo: { top: top + 45, bottom: top + 120, right: 90 }, buttonsTop: 405 });
+  assert.equal(p.maxWidth, 2 * (364 - 206 - ROAD_PILL.MARGIN), '1 ligne : seuls les boutons');
+  assert.equal(p.maxWidthTwo, 2 * (206 - 90 - ROAD_PILL.MARGIN), '2 lignes : le compteur aussi');
+  assert.equal(p.twoLines, true);
+  // Panneau du bas sous une ligne mais pas sous deux : 1 ligne seulement.
+  const q = roadPillBox({ vx: 206, vy: 702, colLeft: 364, sheetTop: top + ROAD_PILL.HEIGHT + ROAD_PILL.MARGIN + 10 });
+  assert.equal(q.fits, true);
+  assert.equal(q.twoLines, false);
+  // Pastille cachée : jamais 2 lignes.
+  assert.equal(roadPillBox({ vx: 206, vy: 702, colLeft: 364, sheetTop: 760 }).twoLines, false);
+});
+
 test('vitesse : panneau seulement si la limite est connue, dépassement', () => {
   assert.deepEqual(speedStatus(87.4), { value: '87', limit: null, over: false, overRule: false, rule: false });
   assert.deepEqual(speedStatus(95, 90), { value: '95', limit: 90, over: true, overRule: false, rule: false });

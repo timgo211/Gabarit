@@ -11,7 +11,7 @@
 
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { deflateSync, crc32 } from 'node:zlib';
@@ -40,7 +40,8 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const SHOTS = join(ROOT, 'tools', 'ui-shots');
+// v94 : UI_SHOTS_DIR=dossier pour écrire les captures ailleurs (avant / après d'une PR).
+const SHOTS = process.env.UI_SHOTS_DIR ? resolve(process.env.UI_SHOTS_DIR) : join(ROOT, 'tools', 'ui-shots');
 const ML = join(ROOT, 'node_modules', 'maplibre-gl', 'dist');
 if (!existsSync(join(ML, 'maplibre-gl.js'))) {
   console.error('MapLibre absent : npm install --no-save --no-package-lock maplibre-gl@4.7.1');
@@ -417,13 +418,15 @@ async function open(browser, base, {
     return json ? route.fulfill({ json }) : route.fulfill({ status: 404, body: '' });
   });
   // PR 3a : copie data/axes-osm/ ('repo', par défaut : celle du dépôt ; 'fixture' : tests/fixtures/axes-osm-joigny/ ;
-  // null : absente, 404).
+  // v94 : 'a31-a6', 'rcea'… : tests/fixtures/axes-osm-<nom>/ ; null : absente, 404).
   if (axesCopy !== 'repo') {
     await ctx.route(/\/data\/axes-osm\/[^/]+\.json(\?.*)?$/, (route) => {
       const name = new URL(route.request().url()).pathname.split('/').pop();
       stats.axes = [...(stats.axes ?? []), name];
-      const file = join(ROOT, 'tests', 'fixtures', 'axes-osm-joigny', name);
-      return axesCopy === 'fixture' && existsSync(file) ? route.fulfill({ body: readFileSync(file), contentType: 'application/json' })
+      // v94 : autre nom → tests/fixtures/axes-osm-<nom>/ (ex. 'a31-a6', 'rcea').
+      const dir = axesCopy === 'fixture' ? 'axes-osm-joigny' : `axes-osm-${axesCopy}`;
+      const file = join(ROOT, 'tests', 'fixtures', dir, name);
+      return axesCopy !== null && existsSync(file) ? route.fulfill({ body: readFileSync(file), contentType: 'application/json' })
         : route.fulfill({ status: 404, body: '' });
     });
   }
@@ -627,7 +630,7 @@ async function computeRoute(page) {
   await page.waitForTimeout(1200);
 }
 
-/** v53 : place de la pastille de la rue par rapport au repère du véhicule ; écusson et nom. */
+/** v53 : place de la pastille de la rue par rapport au repère du véhicule ; écusson et nom (v94 : 2 lignes au plus). */
 async function pillUnderVehicle(page) {
   return page.evaluate(() => {
     const road = document.querySelector('#nav-road');
@@ -640,10 +643,12 @@ async function pillUnderVehicle(page) {
     const below = r.top >= m.top + m.height / 2;
     const centered = Math.abs((r.left + r.right) / 2 - (m.left + m.right) / 2) <= 2;
     const fs = parseFloat(getComputedStyle(road).fontSize);
-    const oneLine = getComputedStyle(road).whiteSpace === 'nowrap' && r.height <= fs * 1.6 + 16;
+    // v94 : une ligne, ou deux (.two) pour un nom long.
+    const two = road.classList.contains('two');
+    const oneLine = two ? r.height <= fs * 1.2 * 2 + 16 + 2 : getComputedStyle(road).whiteSpace === 'nowrap' && r.height <= fs * 1.6 + 16;
     const badgeLeft = !badge || !text || badge.getBoundingClientRect().right <= text.getBoundingClientRect().left + 1;
     return {
-      ok: below && centered && oneLine && badgeLeft, below, centered, oneLine, badgeLeft,
+      ok: below && centered && oneLine && badgeLeft, below, centered, oneLine, two, badgeLeft,
       badge: badge?.textContent ?? null, text: text?.textContent ?? null, top: Math.round(r.top), meCenter: Math.round(m.top + m.height / 2),
     };
   });
@@ -5934,6 +5939,92 @@ async function sensitiveCheck(browser, base) {
   await none.ctx.close();
 }
 
+/** v94 : état de la pastille de la rue : écusson, texte, texte entier visible (ni « … » ni ligne coupée), lignes. */
+async function roadPillState(page) {
+  return page.evaluate(() => {
+    const road = document.querySelector('#nav-road');
+    if (!road || road.hidden || !road.getClientRects().length) return { visible: false };
+    const badge = road.querySelector('.nav-badge');
+    const text = road.querySelector('.nav-road-text');
+    const r = road.getBoundingClientRect();
+    const lh = parseFloat(getComputedStyle(text ?? road).lineHeight) || parseFloat(getComputedStyle(road).fontSize) * 1.25;
+    const textBox = text?.getBoundingClientRect();
+    return {
+      visible: true,
+      badge: badge ? badge.textContent.replace(/\u00a0/g, ' ') : null,
+      text: text ? text.textContent.replace(/\u00a0/g, ' ') : null,
+      whole: !text || (text.scrollWidth <= text.clientWidth + 1 && text.scrollHeight <= text.clientHeight + 1),
+      lines: textBox ? Math.round(textBox.height / lh) : 0,
+      width: Math.round(r.width), maxWidth: road.style.maxWidth,
+    };
+  });
+}
+
+/**
+ * v94 : écusson de la route sous le camion et pastille lisible (retour terrain du 03/12/2026). Réponses ORS SIMULÉES
+ * (tools/make-fixture-road-pill.mjs : tracé = voies de la copie OSM, étapes inventées) ; copie des axes servie depuis
+ * tests/fixtures/axes-osm-<cas>/. Filtre facultatif : node tools/ui-check.mjs pastille 412x900 (ou « nuit »).
+ */
+async function roadPillCheck(browser, base) {
+  const only = process.argv[3];
+  const runs = [[412, 900, 'day'], [412, 900, 'night'], [900, 412, 'night'], [760, 360, 'day'], [800, 1280, 'day'], [1280, 800, 'night']];
+  const rcea = fixture('ors-simule-rcea.json');
+  const a31 = fixture('ors-simule-a31-a6.json');
+  const rLine = rcea.features[0].geometry.coordinates;
+  const aLine = a31.features[0].geometry.coordinates;
+  const south = aLine.findIndex((c) => c[1] < 46.98); // A6 seule (l'A31 s'arrête vers 47,02° N, copie OSM)
+  for (const [width, height, theme] of runs) {
+    if (only && only !== `${width}x${height}` && only !== (theme === 'night' ? 'nuit' : 'jour')) continue;
+    const tag = `${width}×${height} ${theme === 'night' ? 'nuit' : 'jour'}`;
+    // RCEA : nom d'étape long sans numéro ; la copie donne N80.
+    {
+      const { page, ctx, errors } = await open(browser, base, {
+        width, height, theme, voice: true, directions: () => rcea, overpass: () => ({ elements: [] }), axesCopy: 'rcea', start: rLine[0],
+      });
+      await computeRoute(page);
+      await setGeo(page, { lon: rLine[0][0], lat: rLine[0][1], accuracy: 5, speed: 0 });
+      await page.click('#btn-nav-start');
+      await page.waitForSelector('#nav:not([hidden])');
+      await drive(ctx, page, rLine.slice(2), 80, 5);
+      const pill = await roadPillState(page);
+      check(pill.visible && pill.badge === 'N 80', `${tag} RCEA : écusson « N 80 » retrouvé par la géométrie`, JSON.stringify(pill));
+      check(pill.visible && pill.whole && !(pill.text && pill.text.length <= 4), `${tag} RCEA : nom entier (abrégé ou 2 lignes), jamais « Rou… »`, JSON.stringify(pill));
+      check(pill.lines <= 2, `${tag} RCEA : 2 lignes au plus`, JSON.stringify(pill));
+      const foot = await footOverlaps(page);
+      check(foot.out.length === 0, `${tag} RCEA : pastille hors du compteur et du panneau du bas`, foot.out.join(' ; '));
+      await page.screenshot({ path: join(SHOTS, `${width}x${height}-${theme}-pastille-rcea.png`) });
+      const spoken = await page.evaluate(() => window.__spoken ?? []);
+      check(!spoken.some((t) => /N.?80/.test(t)), `${tag} RCEA : écusson jamais dit`, spoken.join(' | '));
+      check(errors.length === 0, `${tag} RCEA : aucune erreur JavaScript`, errors.join(' | '));
+      await ctx.close();
+    }
+    // A31 → A6 : étape « A 31 » sur tout le trajet ; au sud de Beaune la copie dit A6.
+    for (const copy of ['a31-a6', null]) {
+      if (copy === null && width !== 412) continue; // copie absente : une taille suffit (comportement v93)
+      const label = `${tag} A31 → A6${copy ? '' : ' (copie absente)'}`;
+      const { page, ctx, errors } = await open(browser, base, {
+        width, height, theme, voice: true, directions: () => a31, overpass: () => ({ elements: [] }), axesCopy: copy, start: aLine[0],
+      });
+      await computeRoute(page);
+      await setGeo(page, { lon: aLine[0][0], lat: aLine[0][1], accuracy: 5, speed: 0 });
+      await page.click('#btn-nav-start');
+      await page.waitForSelector('#nav:not([hidden])');
+      await drive(ctx, page, aLine.slice(1), 90, 3);
+      const north = await roadPillState(page);
+      check(north.visible && north.badge === 'A 31', `${label} : sur l'A31, écusson « A 31 »`, JSON.stringify(north));
+      await drive(ctx, page, aLine.slice(south), 90, 4);
+      const after = await roadPillState(page);
+      if (copy) check(after.visible && after.badge === 'A 6', `${label} : au sud de Beaune, écusson « A 6 » (plus « A 31 »)`, JSON.stringify(after));
+      else check(after.visible && after.badge === 'A 31', `${label} : sans copie, étape ORS comme en v93 (faux « A 31 » possible)`, JSON.stringify(after));
+      await page.screenshot({ path: join(SHOTS, `${width}x${height}-${theme}-pastille-a31-a6${copy ? '' : '-sans-copie'}.png`) });
+      const spoken = await page.evaluate(() => window.__spoken ?? []);
+      check(!spoken.some((t) => /\bA.?6\b/.test(t)), `${label} : rien de nouveau dit`, spoken.join(' | '));
+      check(errors.length === 0, `${label} : aucune erreur JavaScript`, errors.join(' | '));
+      await ctx.close();
+    }
+  }
+}
+
 /**
  * PR 3a : repli par la géométrie (data/axes-osm/). Reconstitution Joigny → Gonfreville-l'Orcher (diagnostic v70 : A12
  * et A13 dans des étapes sans nom), samedi 8 h 30 : ligne week-end Île-de-France avec « à vérifier » seulement quand la copie est lue ; ordre des
@@ -6572,7 +6663,7 @@ try {
     recommande: recommendedTunnelCheck, autres: otherRoutesCheck, reprise: repriseCheck, camion: truckIconCheck,
     carburant: fuelCheck, trafic: trafficCheck, etapes: stopsCheck, 'ligne-etape': stopLineCheck, historique: historyCheck, limites: ruleLimitsCheck,
     preparation: preparationCheck, suggestions: suggestionsCheck, signalements: reportsCheck, lieux: savedPlacesCheck, ami: reportsShareCheck, partage: gpxShareCheck,
-    repli: axesFallbackCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck };
+    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck };
   for (const [name, fn] of Object.entries(all)) {
     if (only && only !== name) continue;
     console.log(`\n— ${name}`);

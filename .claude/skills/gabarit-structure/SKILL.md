@@ -258,6 +258,13 @@ description: Carte détaillée des fichiers de Gabarit : rôle de chaque module 
   par `tools/make-fixture-axes.mjs <fixture> <dossier>` (extraction seule, voies à < 300 m du tracé). Tests
   `axis-match.test.js` ; interface `ui-check repli` (option `axesCopy` d'`open` : 'repo', 'fixture', null).
   PR 3b : `geoStepLabel` (route retrouvée par étape sans nom, colonne « géométrie » du diagnostic).
+  v94 : `src/lib/road-geo.js` (`roadUnderTruck`, écusson de la pastille et de la ligne de sortie) ; `navigation.js` :
+  option `axes` de `startNavigation` (gardée, rien calculé), `setNavigationAxes` (geoRoadsAll du tracé suivi), `roadGeo`
+  remis à null par `rerouteDone` ; UI `scheduleAxes` (1,5 s) et `setAxes` (copie arrivée en guidage, `axesForGuidance`
+  d'`app.js`). Réponses ORS SIMULÉES `tests/fixtures/ors-simule-a31-a6.json` et `ors-simule-rcea.json` (tracé = voies de
+  la copie OSM bout à bout, étapes inventées, `tools/make-fixture-road-pill.mjs`) + cases `axes-osm-a31-a6/`,
+  `axes-osm-rcea/` (make-fixture-axes) ; tests `road-geo.test.js` ; interface `ui-check pastille` (`axesCopy` : nom de
+  dossier `axes-osm-<nom>`).
 - Contournement de Lyon (v76) : `src/lib/lyon-bypass.js` (plan, points de passage, écart), tests
   `tests/lyon-bypass.test.js` ; contour `metropoleLyon` de `data/contours-ign.json` ; détail : skill zfe.
 - Zones des grandes agglomérations (PR 1 sur 3 des ponts au-dessus des autoroutes, contours seulement) :

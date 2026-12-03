@@ -157,6 +157,9 @@ test('sorties : un seul nœud à 60 m du début de la bretelle → « Sortie 12 
   assert.equal(line.text, 'Sortie 12 · Vallorbe');
   assert.deepEqual(line.badges.map((b) => b.ref), ['A\u00a09'], 'espace insécable (roadLabel)');
   assert.deepEqual(exitLine(m, 'Route de Vallorbe').badges, [], 'pas de numéro de route : pas d\'écusson');
+  // v94 : écusson de la route sous le camion (view.roadBadge, road-geo.js), insécable déjà posé ; null = aucun.
+  assert.deepEqual(exitLine(m, 'A\u00a06').badges.map((b) => b.ref), ['A\u00a06']);
+  assert.deepEqual(exitLine(m, null).badges, [], 'route incertaine : aucun écusson');
   assert.equal(exitLine(maneuvers[1], 'A 9'), null, 'pas de sortie connue : pas de ligne');
   const two = directionsForManeuvers(route, maneuvers, copyWithExits(['w4001'], ['n5001', 'n5002']).data);
   assert.deepEqual(two.get(1), { text: 'Metz, Nancy (A 31)', speak: true }, 'deux nœuds : pas de sortie');

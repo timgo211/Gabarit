@@ -257,6 +257,16 @@ export function pickFrenchVoice(voices) {
  * @returns {string|null}
  */
 export function currentRoadName(maneuvers, cum, along) {
+  const cur = currentStep(maneuvers, cum, along);
+  const name = typeof cur?.name === 'string' ? cur.name.trim() : '';
+  return name && name !== '-' ? name : null;
+}
+
+/**
+ * Étape ORS en cours (manœuvre dont le tronçon contient `along`), ou null.
+ * @returns {object|null} manœuvre de buildManeuvers() (startIndex : premier tronçon de l'étape)
+ */
+export function currentStep(maneuvers, cum, along) {
   if (!Array.isArray(maneuvers) || !Array.isArray(cum) || !Number.isFinite(along)) return null;
   let cur = null;
   for (const m of maneuvers) {
@@ -264,8 +274,7 @@ export function currentRoadName(maneuvers, cum, along) {
     if (cum[m.startIndex] <= along + 0.5) cur = m;
     else break;
   }
-  const name = typeof cur?.name === 'string' ? cur.name.trim() : '';
-  return name && name !== '-' ? name : null;
+  return cur;
 }
 
 /** Voix françaises installées, triées (France d'abord, puis locales, puis par nom), sans doublon de nom. */

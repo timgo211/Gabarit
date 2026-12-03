@@ -1,7 +1,7 @@
 // Phase 2c : badges de référence de route du bandeau de guidage.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roadLabel, keepRefsTogether, BADGE_COLORS } from '../src/lib/road-badge.js';
+import { roadLabel, keepRefsTogether, BADGE_COLORS, shortStreet } from '../src/lib/road-badge.js';
 import { contrastRatio, AA_TEXT } from '../src/lib/contrast.js';
 
 /** Références attendues : espaces insécables (jamais coupées entre deux lignes, phase 2e). */
@@ -62,4 +62,18 @@ test('consigne sans badge : références gardées sur une ligne', () => {
 
 test('contraste AA du texte des cartouches', () => {
   for (const [k, c] of Object.entries(BADGE_COLORS)) assert.ok(contrastRatio(c.fg, c.bg) >= AA_TEXT, k);
+});
+
+test('v94 : abréviations de la pastille (mot entier seulement, numéros jamais touchés)', () => {
+  assert.equal(shortStreet('Route Centre-Europe Atlantique'), 'Rte Centre-Europe Atlantique');
+  assert.equal(shortStreet('Avenue de la Sainte-Baume'), 'Av. de la Ste-Baume');
+  assert.equal(shortStreet('Boulevard Saint-Michel'), 'Bd St-Michel');
+  assert.equal(shortStreet('Place Saint-Pierre'), 'Pl. St-Pierre');
+  assert.equal(shortStreet('Chemin des Allées'), 'Ch. des Allées', '« Allées » n\'est pas « Allée »');
+  assert.equal(shortStreet('Routelle'), 'Routelle');
+  assert.equal(shortStreet('Rue de la Saintonge'), 'Rue de la Saintonge');
+  assert.equal(shortStreet('Grande Route'), 'Grande Rte');
+  assert.equal(shortStreet('D 906'), 'D 906');
+  assert.equal(shortStreet(''), '');
+  assert.equal(shortStreet(null), '');
 });

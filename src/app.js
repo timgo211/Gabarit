@@ -331,8 +331,15 @@ const bridges = createBridges({ onChange: () => renderChoice() });
 const axes = createTileCopy({
   indexPath: AXES.INDEX_PATH, dir: AXES.DIR, parse: parseAxesTile, merge: mergeAxesTiles, empty: Object.freeze({ lines: [] }),
   meta: (j) => ({ tolerance: typeof j?.tolerance === 'number' ? j.tolerance : null }),
-  onChange: () => renderChoice(),
+  onChange: (st) => {
+    renderChoice();
+    if (navigation?.active) navigation.setAxes(axesForGuidance(st)); // v94 : écusson de la route sous le camion
+  },
 });
+/** v94 : copie des axes pour le guidage (écusson de la pastille et de la ligne de sortie) ; absente = étape ORS (v93). */
+function axesForGuidance(st) {
+  return st?.status === 'ok' ? { data: st.data, tolerance: st.meta?.tolerance ?? null } : null;
+}
 // Points sensibles (PR 3b) : data/points-sensibles/ (fiches de l'audit OSM), cases touchées, jamais précachées ;
 // fiche et carte à l'arrêt seulement, jamais dits.
 const sensitive = createTileCopy({
@@ -1193,6 +1200,8 @@ function startGuidance(simulate = null, resume = null, carry = null) {
     places: places.state.status === 'ok' ? places.state.data : null,
     // Phase 11d : voies à prendre (affichées seulement).
     lanes: lanes.state.status === 'ok' ? lanes.state.data : null,
+    // v94 : routes retrouvées par la géométrie (copie data/axes-osm/) : écusson de la pastille, affiché seulement.
+    axes: axesForGuidance(axes.state),
     resume, // v53 : reprise d'un guidage sauvegardé
     carry, tripFrom: choice.fromLabel ?? '', // v56 : historique
     // Phase 3a : mes signalements ; voix seulement si le réglage est activé (désactivé par défaut), confirmés à moi.

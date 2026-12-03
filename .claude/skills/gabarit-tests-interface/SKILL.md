@@ -218,3 +218,8 @@ test `streets: true` porte une attribution) ; « Autres itinéraires » grisé o
   texte brut, 2 repères pointillés, fiche dans l'écran et carte visible, toucher = zoom 15, aucune requête ORS ; fermé en
   roulant. 412×900 jour : « Ancien », liste vide (phrase fixe), hors ligne, 503, crédit avec la date ; guidage
   (412×900 jour, 900×412 nuit) : puce grisée en roulant, fiche et repères à l'arrêt, fermés en roulant, rien dit.
+- `pastille` (v94) : 412×900 jour/nuit, 900×412 nuit, 760×360, 800×1280, 1280×800 nuit ; réponses ORS simulées
+  (`ors-simule-*.json`), copie `axes-osm-rcea` / `axes-osm-a31-a6` : RCEA → écusson « N 80 », nom entier (abrégé ou
+  2 lignes) jamais « Rou… », hors compteur et panneau ; A31 → A6 : « A 31 » au nord, « A 6 » au sud de Beaune ; copie
+  absente (412) : « A 31 » comme v93 ; rien dit. `UI_SHOTS_DIR=<dossier>` écrit les captures ailleurs que
+  `tools/ui-shots/` (avant / après d'une PR). `pillUnderVehicle` accepte 2 lignes (`.two`).

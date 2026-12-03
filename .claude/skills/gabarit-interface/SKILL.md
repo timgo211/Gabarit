@@ -159,8 +159,17 @@ description: Règles de la carte, du guidage à l'écran, de la mise en page té
 - v53, écran de navigation :
   - pastille de la rue SOUS le véhicule, centrée (`roadPillBox` : bornée par le compteur, la colonne de boutons et la
     colonne de gauche ; cachée si elle toucherait le panneau du bas) ; écusson du numéro de route à gauche
-    (`roadLabel` du nom d'étape ORS, `BADGE_COLORS` réglementaires) ; sans numéro, le nom seul ; « … » si trop long ;
-  - ligne de sortie `#nav-exit` sous la consigne : écusson de la route suivie + « Sortie 12 · Vallorbe » (`exitLine`,
+    (`roadLabel` du nom d'étape ORS, `BADGE_COLORS` réglementaires) ; sans numéro, le nom seul ;
+    v94 (retour terrain 03/12/2026 : « A 31 » sur l'A6 après Beaune, « Rou… » sans N 80 sur la RCEA) : écusson = route
+    sous le camion (`view.roadBadge` / `roadStreet`, `roadUnderTruck` de `src/lib/road-geo.js` sur `geoRoadsAll`,
+    `setNavigationAxes` 1,5 s après « Démarrer » / le recalcul, jamais dans le geste ; ≈ 0,1 s / 1 000 km sur PC) :
+    géométrie connue → son numéro (A, N, D, puis E) et nom ORS masqué si contredit ; ambigu ou contredit plus tôt dans
+    l'étape → aucun écusson ; copie absente = étape ORS (v93, faux « A 31 » encore possible) ; nom long (`fitRoad`) :
+    entier sur 1 ligne, sinon abrégé (`shortStreet` : Rte, Av., Bd, Ch., Pl., St…), sinon abrégé sur 2 lignes (`.two`,
+    `roadPillBox().twoLines` : `HEIGHT_TWO` au-dessus du panneau, `maxWidthTwo` bornée par compteur et boutons), sinon
+    écusson seul ; sans écusson, jamais un mot coupé à quelques lettres (pastille cachée) ; jamais dit ;
+  - ligne de sortie `#nav-exit` sous la consigne : écusson de la route suivie (v94 : `view.roadBadge`, même source que
+    la pastille) + « Sortie 12 · Vallorbe » (`exitLine`,
     `m.exit` de `directions.js` : bretelle unique au cap cohérent ET un seul nœud `motorway_junction` à 60 m de son
     début, sinon `junction:ref` / `exit_to` de la bretelle) ; élément manquant caché ; jamais dite ;
   - flèches sur le tracé (`src/ui/route-arrows.js`, dessins maison, bord #14161C) : chevrons blancs `route-chevrons`

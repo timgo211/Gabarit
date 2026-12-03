@@ -73,3 +73,23 @@ export function keepRefsTogether(text) {
   if (typeof text !== 'string') return '';
   return text.replace(REF_IN_TEXT, (all) => all.replace(/[ \t]/g, NBSP));
 }
+
+/**
+ * v94 : abréviations usuelles des noms de voie (pastille de la rue trop étroite) : mot entier seulement, suivi d'une
+ * espace, d'un trait d'union ou de la fin (« Route Centre-Europe Atlantique » → « Rte Centre-Europe Atlantique »,
+ * « Rue Saint-Jean » → « Rue St-Jean »). Les numéros de route ne sont jamais touchés.
+ */
+const SHORT_WORDS = Object.freeze([
+  ['Route', 'Rte'], ['Avenue', 'Av.'], ['Boulevard', 'Bd'], ['Chemin', 'Ch.'], ['Place', 'Pl.'], ['Impasse', 'Imp.'],
+  ['Allée', 'All.'], ['Faubourg', 'Fg'], ['Sainte', 'Ste'], ['Saint', 'St'],
+]);
+
+/** @param {string} name nom de rue (sans numéro) */
+export function shortStreet(name) {
+  if (typeof name !== 'string') return '';
+  let out = name;
+  for (const [long, short] of SHORT_WORDS) {
+    out = out.replace(new RegExp(`(^|[\\s(-])${long}(?=$|[\\s-])`, 'g'), `$1${short}`);
+  }
+  return out;
+}
