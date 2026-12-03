@@ -1,5 +1,5 @@
 {
-  "note": "Textes lus par l'Action « Textes officiels » (journal seulement). Chaque entrée : adresses de départ, liens suivis (expression régulière), mots-clés imprimés avec leur contexte, langues de la reconnaissance de texte. 2e lecture (23/11/2026) : curl, en-têtes de navigateur, nouvelles adresses. 3e lecture (23/11/2026, phase 7d) : conditions et tuiles réelles (statut, type, CORS) des orthophotos voisines ; wiki OSM des sorties. 4e lecture (phase 4) : API prix des carburants (en-têtes CORS, quotas, champs, facette des services). 5e lecture (v58, restes de la phase 7d) : Flandre, Wallonie, Bade-Wurtemberg, Bavière, Sarre, Hesse (pages de conditions, GetCapabilities en mode headers pour Fees / AccessConstraints et CORS, tuiles réelles). 6e lecture (24/11/2026, phase 5b bis, 2e tour) : arrêté DDT-2010-60 (copies archivées, recueil des actes), décrets de la Vallée d'Aoste modifiant le n° 33, page de l'exploitant. 7e lecture (24/11/2026, satellite hors France, relecture des licences) : Flandre, Wallonie, Sarre (fiches de métadonnées officielles, texte de licence, tuiles), NGI (licence, services).",
+  "note": "Textes lus par l'Action « Textes officiels » (journal seulement). Chaque entrée : adresses de départ, liens suivis (expression régulière), mots-clés imprimés avec leur contexte, langues de la reconnaissance de texte. 2e lecture (23/11/2026) : curl, en-têtes de navigateur, nouvelles adresses. 3e lecture (23/11/2026, phase 7d) : conditions et tuiles réelles (statut, type, CORS) des orthophotos voisines ; wiki OSM des sorties. 4e lecture (phase 4) : API prix des carburants (en-têtes CORS, quotas, champs, facette des services). 5e lecture (v58, restes de la phase 7d) : Flandre, Wallonie, Bade-Wurtemberg, Bavière, Sarre, Hesse (pages de conditions, GetCapabilities en mode headers pour Fees / AccessConstraints et CORS, tuiles réelles). 6e lecture (24/11/2026, phase 5b bis, 2e tour) : arrêté DDT-2010-60 (copies archivées, recueil des actes), décrets de la Vallée d'Aoste modifiant le n° 33, page de l'exploitant. 7e lecture (24/11/2026, satellite hors France, relecture des licences) : Flandre, Wallonie, Sarre (fiches de métadonnées officielles, texte de licence, tuiles), NGI (licence, services). 8e lecture (03/12/2026, accord de Timothée) : Code de la route, art. R413-8 et R413-9, version en vigueur (Légifrance, chapitre « Vitesses » ; PDF de codes.droit.org en secours) ; « caractère prioritaire » cherché dans tout le code.",
   "entries": [
     {
       "id": "mb-rampe-fr",
@@ -1464,9 +1464,53 @@
           "head": 60000
         }
       ]
+    },
+    {
+      "id": "r413-8",
+      "title": "Code de la route, art. R413-8 (vitesse des véhicules de plus de 3,5 t), version en vigueur : Légifrance, sinon PDF du code sur codes.droit.org (source lue le 23/11/2026)",
+      "urls": [
+        "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000006074228/LEGISCTA000006177128/",
+        "https://codes.droit.org/PDF/Code%20de%20la%20route.pdf"
+      ],
+      "keywords": [
+        "Article R\\.? ?413-8\\b",
+        "R\\. ?413-8\\b",
+        "Version en vigueur",
+        "Modifié par",
+        "caractère prioritaire",
+        "articulés ou avec remorque",
+        "deux chaussées séparées"
+      ],
+      "ocr": "fra",
+      "head": 300,
+      "span": 1600,
+      "max": 12,
+      "maxDocs": 3
+    },
+    {
+      "id": "r413-9",
+      "title": "Code de la route, art. R413-9 (vitesse des véhicules de matières dangereuses de plus de 12 t), version en vigueur : Légifrance, sinon PDF du code sur codes.droit.org (source lue le 23/11/2026)",
+      "urls": [
+        "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000006074228/LEGISCTA000006177128/",
+        "https://codes.droit.org/PDF/Code%20de%20la%20route.pdf"
+      ],
+      "keywords": [
+        "Article R\\.? ?413-9\\b",
+        "R\\. ?413-9\\b",
+        "matières dangereuses",
+        "caractéristiques particulières",
+        "Version en vigueur",
+        "Modifié par"
+      ],
+      "ocr": "fra",
+      "head": 300,
+      "span": 1600,
+      "max": 8,
+      "maxDocs": 3
     }
   ],
   "run": [
-    "sat11-brut"
+    "r413-8",
+    "r413-9"
   ]
 }
