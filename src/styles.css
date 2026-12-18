@@ -512,6 +512,18 @@ input[type="checkbox"], input[type="radio"] { width: 28px; height: 28px; accent-
 }
 
 .btn-start { margin-top: 12px; }
+/* v95 : profil du calcul au-dessus de « Démarrer », hors du menu : jamais coupé par « … » ; retour à la ligne entre
+   morceaux (« 44 t », « H 4,00 m » insécables), nom très long coupé au besoin. */
+.route-vehicle { margin: 12px 0 0; font-weight: 600; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
+.route-vehicle .route-vehicle-part { white-space: nowrap; }
+.route-vehicle + .btn-start { margin-top: 6px; }
+/* v95 : profil à l'arrêt seulement : 🚚 et fenêtre « Véhicules » grisés en roulant (gris opaque des boutons
+   indisponibles, contraste AA testé, jamais d'opacité). */
+.topbar #btn-vehicles[aria-disabled="true"], #vehicles-body .btn:disabled {
+  background: var(--nav-off-bg); color: var(--nav-off-fg); border-color: var(--nav-off-border); opacity: 1;
+}
+#vehicles-body input:disabled, #vehicles-body select:disabled { background: var(--nav-off-bg); color: var(--nav-off-fg); border-color: var(--nav-off-border); }
+.vehicles-park-hint { font-weight: 600; }
 
 /* Plein écran carte : plus de formulaire ni de menus pendant le guidage (aucune saisie en roulant). */
 .app.navigating {

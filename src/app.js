@@ -73,7 +73,8 @@ import { createAreas } from './ui/areas.js';
 import { createWeather } from './ui/weather.js';
 import { placeAlongRoute } from './lib/areas-route.js';
 import { loadDriving, saveDriving, emptyDriving } from './lib/driving-time.js';
-import { buildSave, checkSave, restoredChoice, saveKey, shouldSave, RESUME_QUESTION } from './lib/route-save.js';
+import { buildSave, checkSave, restoredChoice, resumeVehicleMatch, saveKey, shouldSave, RESUME_QUESTION } from './lib/route-save.js';
+import { TRIP_VEHICLE, vehicleChangeAction, alternativesVehicle, canEditVehicles, vehicleLineParts } from './lib/trip-vehicle.js';
 import { createRouteStore } from './ui/route-save.js';
 import { createHistoryStore } from './ui/trip-history.js';
 import { createHistoryPanel } from './ui/history.js';
@@ -102,6 +103,7 @@ const notesNode = $('#route-notes');
 const navStartBtn = $('#btn-nav-start');
 const fuelBtn = $('#btn-fuel'); // phase 4 : carburant sur le trajet
 const trafficBtn = $('#btn-traffic'); // phase 10 A : trafic sur le trajet (à l'arrêt seulement)
+const routeVehicleNode = $('#route-vehicle'); // v95 : profil du calcul au-dessus de « Démarrer »
 let trafficPanel = null; // fiche « Trafic » (créée au premier toucher ; déclarée ici : appelée par renderChoice)
 /**
  * Itinéraires proposés au dernier calcul (sert au guidage et à la simulation) :
@@ -120,6 +122,21 @@ function update(fn) {
   data = fn(data);
   store.save(data);
   refreshHeader();
+  checkTripVehicle(); // v95 : profil ou chargement ADR changé → trajet affiché effacé (hors guidage)
+}
+
+/**
+ * v95 : le trajet affiché a-t-il été calculé avec le profil actif (même identifiant, mêmes valeurs, chargement ADR
+ * compris) ? Sinon (hors guidage) : trajet effacé, sans recalcul ni requête, et message. Appelé après toute
+ * modification des données (update) et au moment d'afficher les fiches (showChoice, renderChoice).
+ * @returns {boolean} vrai si le trajet peut rester affiché (ou s'il n'y en a pas)
+ */
+function checkTripVehicle() {
+  if (!choice) return true;
+  if (vehicleChangeAction({ choice, active: activeVehicle(data), navigating: navigation?.active === true }) === 'keep') return true;
+  clearTrip({ forget: true });
+  showMessage(messageNode, TRIP_VEHICLE.CHANGED_TEXT, 'info');
+  return false;
 }
 
 function refreshHeader() {
@@ -237,6 +254,7 @@ navigation = createNavigation({
   // Temps de conduite (phase 5) : décompte gardé sur l'appareil, hors des données exportées.
   onDriving: (d) => saveDriving(storage, d),
   onEnd: (message) => {
+    syncVehiclePark(); // v95 : relevés GPS du 🚚 repris (à l'arrêt seulement)
     saveRoute({ force: true }); // v53 : arrêt sans arrivée ni « Quitter » (GPS absent…) : itinéraire gardé en préparation
     closeAlternatives(); // v44
     reportsUi?.close(); // phase 3a
@@ -1066,8 +1084,22 @@ startConfirm.go.addEventListener('click', () => {
   startGuidance(null); // la première phrase de voix part dans ce geste (règle de Chrome)
 });
 
+/**
+ * v95 : ligne « 🚚 Nom · 44 t · H 4,00 m » au-dessus de « Démarrer », hors du menu « Informations du trajet » : profil
+ * du calcul (choice.vehicle), jamais le profil actif. Morceaux insécables, retour à la ligne entre eux (jamais « … »).
+ */
+function showRouteVehicle(vehicle) {
+  const p = vehicleLineParts(vehicle);
+  const part = (text, cls) => el('span', { class: cls, text });
+  routeVehicleNode.replaceChildren(
+    part(p.name, 'route-vehicle-name'), ' · ', part(p.weight, 'route-vehicle-part'), ' · ', part(p.height, 'route-vehicle-part'),
+  );
+  routeVehicleNode.hidden = false;
+}
+
 function renderChoice() {
   if (!choice) return;
+  if (!checkTripVehicle()) return; // v95 (a) : profil du calcul ≠ profil actif → rien d'affiché
   const rules = choiceRules();
   if (maybeAutoBypass(rules)) return; // v77 : état décidé, fiche déjà redessinée avec lui
   if (maybeBanDetour(rules)) return; // v79 : idem pour les autres interdictions connues
@@ -1080,6 +1112,7 @@ function renderChoice() {
   }
   const pending = choice.lyonAuto === 'pending' || choice.banAuto === 'pending';
   if (pending || !rules?.[choice.selected]?.blocked) hideStartConfirm();
+  showRouteVehicle(choice.vehicle); // v95 : profil du calcul au-dessus de « Démarrer »
   // v77 : « Démarrer » grisé pendant le calcul du contournement (le trajet direct n'est pas proposé au départ).
   navStartBtn.disabled = pending;
   navStartBtn.setAttribute('aria-disabled', String(pending));
@@ -1167,6 +1200,7 @@ function startGuidance(simulate = null, resume = null, carry = null) {
   showMessage(messageNode, '');
   restrictionsUi.closeBridge(); // phase 12b : aucune saisie pendant le guidage
   planPark.watch(false); // v48 : plus de relevés hors guidage
+  vehiclePark.watch(false); // v95 : 🚚 caché pendant le guidage (barre du haut), plus de relevés pour lui
   reportsUi.close(); // phase 3a : fiche fermée au départ (rouverte à l'arrêt seulement)
   syncReportPark();
   closeFuel();
@@ -1296,7 +1330,9 @@ async function openAlternatives(from, extraStop = null) {
   altUi.status.textContent = extraStop
     ? `Calcul avec l'étape « ${extraStop.label} » depuis ta position…`
     : 'Calcul des itinéraires depuis ta position…';
-  const vehicle = activeVehicle(data);
+  // v95 : profil du départ (choice.vehicle), comme le recalcul en route (navigation.js) ; jamais le profil actif.
+  const vehicle = alternativesVehicle(choice);
+  if (!vehicle) { altUi.status.textContent = TRIP_VEHICLE.NO_TRIP_VEHICLE_TEXT; return; }
   try {
     await ensureTunnels(vehicle);
     const restr = restrictionsForTrip(data.restrictions ?? [], { vehicle, start: from, end: choice.end, stops });
@@ -1522,7 +1558,22 @@ const settings = createSettings({
 // v64 : ✕ des recherches récentes et « Effacer » : en guidage, à l'arrêt seulement (R412-6-2).
 function recentAllowed() { return recentEditAllowed({ navigating: !!navigation?.active, parked: navigation?.parked === true }); }
 setRecentEditGuard(recentAllowed);
-createVehicles({ getData: () => data, update });
+// v95 : profil choisi, créé, modifié ou supprimé à l'arrêt seulement (R412-6-2 ; même règle que Réglages › Mes
+// signalements) : relevés GPS hors guidage tant que l'appli est visible (plan-park.js, vitesse inconnue = en
+// mouvement) ; 🚚 grisé en roulant, fenêtre ouverte grisée. Trajet affiché effacé si le profil change : update().
+const vehiclePark = createPlanPark({ onChange: () => vehiclesUi.refresh() });
+const vehiclesUi = createVehicles({
+  getData: () => data,
+  update,
+  canEdit: () => canEditVehicles({ navigating: navigation.active, parked: vehiclePark.parked }),
+  onRefused: (text) => showMessage(messageNode, text, 'info'),
+});
+function syncVehiclePark() {
+  vehiclePark.watch(!navigation.active && document.visibilityState === 'visible');
+  vehiclesUi.refresh();
+}
+document.addEventListener('visibilitychange', () => syncVehiclePark());
+syncVehiclePark();
 // Phase 3b : mes lieux (domicile, dépôt, clients) en tête des suggestions, sans appel ; Réglages › Mes lieux.
 setSavedPlaces(() => data.places ?? []);
 let placesUi = null;
@@ -1565,7 +1616,8 @@ const form = createRouteForm({
         avoidTolls: p.avoidTolls, avoidFerries: p.avoidFerries, fromLabel: p.fromLabel, toLabel: p.toLabel,
         startIsMyPosition: p.startIsMyPosition, stops, calcId: nextCalcId(),
       };
-      showChoice(selected);
+      // v95 (a) : profil changé pendant le calcul → fiches jamais affichées, rien gardé ni ajouté à l'historique.
+      if (!showChoice(selected)) return;
       routeSaveOn = true;
       saveRoute({ force: true }); // v53 : itinéraire en préparation gardé
       const route = options[0].route;
@@ -1574,33 +1626,7 @@ const form = createRouteForm({
         distance: route.distance, duration: route.duration, tollDistance: route.tollDistance,
       }));
     } catch (err) {
-      summaryNode.hidden = true;
-      notesNode.hidden = true;
-      navStartBtn.hidden = true;
-      fuelBtn.hidden = true;
-      closeFuel();
-      trafficBtn.hidden = true;
-      closeTraffic();
-      planPark.watch(false); // plus de bouton réservé à l'arrêt
-      choice = null;
-      areas.clear();
-      weather.clear();
-      access.clear();
-      bridges.clear();
-      axes.clear();
-      sensitive.clear();
-      weightLimits.clear();
-      dialogLimits.clear();
-      speedLimits.clear();
-      directions.clear();
-      places.clear();
-      lanes.clear();
-      map.showBridges([]);
-      map.showBanSections([]); // v81
-      winter.clear();
-      map.showZfe([]);
-      map.showRoutes([]); // ancien tracé et repères de départ / d'arrivée effacés : rien ne laisse croire à un itinéraire
-      map.showStops([]);
+      clearTrip();
       showMessage(messageNode, errorText(err) || 'Erreur inattendue pendant le calcul.', 'error', serviceDetailText(err, store.getApiKey() ?? ''));
     } finally {
       form.setBusy(false);
@@ -1618,10 +1644,56 @@ placesUi = createSavedPlaces({
 createShare({ getChoice: () => choice, getMyPosition: () => myPosition });
 
 /**
+ * Trajet affiché effacé (échec du calcul ; v95 : profil ou chargement ADR changé) : fiches, tracé, repères, ligne ⛔,
+ * fiche rouge et sa confirmation, question « desserte locale », boutons d'action, « Démarrer », Carburant, Trafic,
+ * données du trajet. Départ, arrivée et étapes restent dans le formulaire. Aucune requête.
+ * @param {{ forget?:boolean }} o forget : mémoire de l'itinéraire (v53) effacée aussi
+ */
+function clearTrip({ forget = false } = {}) {
+  summaryNode.hidden = true;
+  notesNode.hidden = true;
+  summaryNode.replaceChildren();
+  notesNode.replaceChildren();
+  navStartBtn.hidden = true;
+  routeVehicleNode.hidden = true; // v95
+  routeVehicleNode.replaceChildren();
+  hideStartConfirm();
+  restrictionsUi.closeBridge();
+  fuelBtn.hidden = true;
+  closeFuel();
+  trafficBtn.hidden = true;
+  closeTraffic();
+  planPark.watch(false); // plus de bouton réservé à l'arrêt
+  choice = null;
+  if (forget) forgetRoute();
+  areas.clear();
+  weather.clear();
+  access.clear();
+  bridges.clear();
+  axes.clear();
+  sensitive.clear();
+  weightLimits.clear();
+  dialogLimits.clear();
+  speedLimits.clear();
+  directions.clear();
+  places.clear();
+  lanes.clear();
+  map.showBridges([]);
+  map.showBanSections([]); // v81
+  winter.clear();
+  map.showZfe([]);
+  map.showRoutes([]); // ancien tracé et repères de départ / d'arrivée effacés : rien ne laisse croire à un itinéraire
+  map.showStops([]);
+}
+
+/**
  * Itinéraires calculés (ou repris, v53) affichés : fiches, tracés, données du trajet (aires, météo, copies data/…),
  * sans requête d'itinéraire.
+ * v95 (a) : rien n'est affiché si le profil du calcul n'est plus le profil actif (contrôle avant tout dessin).
+ * @returns {boolean} faux si le trajet a été écarté
  */
 function showChoice(selected) {
+  if (!checkTripVehicle()) return false;
   const options = choice.options;
   // Fiches d'abord : le panneau grandit et la carte rétrécit ; le cadrage se fait ensuite sur la bonne taille.
   renderChoice();
@@ -1642,6 +1714,7 @@ function showChoice(selected) {
   places.load(options.map((o) => o.route)); // phase 11c : cases de data/lieux-osm/
   lanes.load(options.map((o) => o.route)); // phase 11d : cases de data/voies-osm/
   winter.load(options.map((o) => o.route)); // phase 5f : cases de data/hiver/ du trajet, sans requête d'API
+  return true;
 }
 
 // ───────── v53 : mémoire de l'itinéraire en arrière-plan (src/lib/route-save.js, IndexedDB) ─────────
@@ -1703,15 +1776,25 @@ function renderResume() {
   resumeUi.panel.hidden = !pendingResume || !resumePark.parked || navigation.active;
 }
 function applyResume(save) {
-  const back = restoredChoice(save, data.vehicles);
+  // v95 : fiche (et guidage) repris seulement avec le profil du calcul : même identifiant ET mêmes valeurs que le
+  // profil actif, chargement ADR des Réglages compris (avant la v95, profil retrouvé par son identifiant seul et sans
+  // l'ADR). Sinon : départ, arrivée et étapes remplis, rien d'autre, message ; sauvegarde effacée.
+  const active = activeVehicle(data);
+  const match = resumeVehicleMatch(save, active);
+  const back = restoredChoice(save, [match ? active : { id: save.vehicleId }]);
   if (!back) { forgetRoute(); return; }
-  choice = back;
-  routeSaveOn = true;
-  ensureTunnels(back.vehicle); // phase 5b : tunnels ADR lus comme au calcul
   if (!back.startIsMyPosition && Array.isArray(back.start)) form.setPlace('from', { lon: back.start[0], lat: back.start[1], label: back.fromLabel });
   form.setPlace('to', { lon: back.end[0], lat: back.end[1], label: back.toLabel });
   form.setStops(back.stops ?? []); // v55
-  showChoice(back.selected);
+  if (!match) {
+    forgetRoute();
+    showMessage(messageNode, TRIP_VEHICLE.CHANGED_TEXT, 'info');
+    return;
+  }
+  choice = back;
+  routeSaveOn = true;
+  ensureTunnels(back.vehicle); // phase 5b : tunnels ADR lus comme au calcul
+  if (!showChoice(back.selected)) return;
   if (save.kind === 'nav') startGuidance(null, save.progress);
   else showMessage(messageNode, 'Itinéraire repris (calculé avant la mise en arrière-plan).', 'info');
 }

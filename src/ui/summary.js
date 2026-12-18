@@ -59,7 +59,8 @@ function countryCards(countries) {
 
 function restrictionsText(v) {
   const n = (x) => String(x).replace('.', ',');
-  const parts = [`H ${n(v.height)} m`, `l ${n(v.width)} m`, `L ${n(v.length)} m`, `${n(v.weight)} t`];
+  // v95 : le poids du profil est le PTAC ou le PTRA (ensemble), jamais le poids réel.
+  const parts = [`H ${n(v.height)} m`, `l ${n(v.width)} m`, `L ${n(v.length)} m`, `${n(v.weight)} t (PTAC/PTRA)`];
   if (v.axleload) parts.push(`${n(v.axleload)} t/essieu`);
   if (v.hazmat) {
     const code = effectiveCode(v);
