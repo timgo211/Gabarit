@@ -109,6 +109,9 @@ description: Carte détaillée des fichiers de Gabarit : rôle de chaque module 
     `vehicleKey`, `resumeVehicleMatch` ; `vehicle.js` : `WEIGHT_HINT` ; UI `src/ui/vehicles.js` (🚚 à l'arrêt),
     `clearTrip` / `checkTripVehicle` d'`app.js` ; tests `tests/trip-vehicle.test.js`, `tests/route-save.test.js` ;
     ui-check `profil`
+  - v96 : `park-source.js` (`createParkSource` : source unique des relevés GPS hors guidage, géolocalisation, minuteurs,
+    horloge et microtâches injectés), utilisée par `src/ui/plan-park.js` (`createPlanPark`, interface inchangée, un seul
+    écouteur `visibilitychange`) ; tests `tests/park-source.test.js` (faux GPS) ; ui-check `releves`
   - phase 12a bis : `weight-convert.js` (Action : voies maxweight / maxweight:hgv en tonnes, drapeau desserte
     hgv=destination|delivery ou maxweight:conditional, mêmes filtrage osmium et cases de 1° que les ponts,
     `data/poids-osm/`, 5 Mo / 30 Mo, simplification 3 → 8 → 20 m si trop gros, chemin 190520091 écrit dans le journal),

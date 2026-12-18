@@ -19,7 +19,7 @@ node tools/ui-check.mjs            # ou un scénario : layout | long | satellite
                                    #   | overview | press | areas | foot | rules | drive | adr | draw | border | access | winter
                                    #   | euro | tolls | failed | palette | guidage | bandeau | ponts | restrictions | poids | dialog | recommande | autres | camion
                                    #   | carburant | etapes | historique | limites | preparation | suggestions
-                                   #   | signalements | lieux | ami | trafic | profil
+                                   #   | signalements | lieux | ami | trafic | profil | releves
 ```
 Largeur 360 / 412 / 800 / 1280 px sans défilement horizontal, textes du guidage dans leurs cases, satellite après
 changement de thème (7d : une tuile de couleur par hôte, une position par source codée — LU, Bruxelles, Berne, Madrid,
@@ -238,3 +238,9 @@ test `streets: true` porte une attribution) ; « Autres itinéraires » grisé o
   rechargement même profil → repris sans calcul ; profil changé dans `gabarit.data` avant le rechargement → non repris,
   message, sauvegarde effacée ; guidage : ⚙ et 🚚 invisibles ; rien de nouveau dit. Captures avant (arbre v94) / après
   avec `UI_SHOTS_DIR`.
+- `releves` (v96) : 412×900 jour, GPS émulé ; `navigator.geolocation.getCurrentPosition` enveloppé (`window.__gcp`),
+  `MutationObserver` sur `#route-vehicle` (un enregistrement par `renderChoice`, `window.__renders`) ; appels sur 20 s
+  avec 1 (🚚 seul), 2 (+ trajet) et 3 (+ Réglages) utilisateurs : 8 à 12, écart ≤ 2 (v95 : 10 / 20 / 30) ;
+  `renderChoice` borné à l'arrêt ; en roulant 🚚, `#btn-fuel` et `#btn-reports-import` grisés ensemble, actifs ensemble
+  à l'arrêt ; page cachée (`visibilityState` remplacé) : 0 relevé, tout grisé ; visible : relevés repris, 🚚 actif.
+  Même scénario sur l'arbre v95 pour la mesure « avant » (ses ✘ y sont attendus).

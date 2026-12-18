@@ -331,3 +331,13 @@ description: Règles de la carte, du guidage à l'écran, de la mise en page té
   - ligne `#route-vehicle` « 🚚 Nom · 44 t · H 4,00 m » (`vehicleLineParts`) au-dessus de « Démarrer », hors du menu,
     morceaux insécables, jamais « … » ; poids : libellé « PTAC / PTRA (ensemble) », aide `WEIGHT_HINT`, menu
     « 44 t (PTAC/PTRA) ». ADR des Réglages : non modifiable en guidage (⚙ caché). Vérifié par `ui-check profil`.
+- v96, « à l'arrêt » hors guidage (`createPlanPark` de `src/ui/plan-park.js`, interface inchangée) : une seule source
+  partagée (`src/lib/park-source.js`) pour `reportPark`, `planPark`, `vehiclePark`, `resumePark` : un seul
+  `getCurrentPosition` à la fois, toutes les 2 s, tant qu'au moins un utilisateur regarde ET que la page est visible
+  (options inchangées : haute précision, `maximumAge: 0`, `timeout: 10000`). Page cachée : aucun relevé, tous en
+  mouvement (`onChange(false)` : fiches Carburant et Trafic fermées). Erreur ou délai dépassé : tous en mouvement en
+  même temps. Nouvel utilisateur sur une source à l'arrêt confirmé : `parked` vrai tout de suite, `onChange(true)` à la
+  microtâche après relecture (il regarde encore ET la source est à l'arrêt), jamais pendant `watch()` ; `watch(true)`
+  répété et `watch(false)` sans regarder : aucun effet ; `watch(false)` : `onChange(false)` tout de suite. Réponse
+  arrivée après un arrêt : ignorée. Chaque action réservée à l'arrêt relit `parked` au toucher. Guidage : ses propres
+  relevés (`watchPosition`), inchangé.

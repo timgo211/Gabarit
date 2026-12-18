@@ -783,6 +783,14 @@ la même conversation, dans l'ordre indiqué). Phases 7d et 3 : chacune seule, c
   libellé « PTAC / PTRA (ensemble) » avec l'aide (IISR, annexe de l'arrêté du 24/11/1967), menu « 44 t (PTAC/PTRA) ».
   Une sauvegarde v94 (fiche ou guidage en cours) n'est pas reprise une fois après la mise à jour.
 
+- [x] **Une seule source de relevés GPS hors guidage (v96)** (batterie) : les 4 `createPlanPark` (fiche du trajet,
+  Mes signalements, 🚚, question de reprise) faisaient chacun leur relevé haute précision toutes les 2 s, jusqu'à 3 en
+  même temps. `src/lib/park-source.js` : un seul `getCurrentPosition` à la fois, toutes les 2 s, tant qu'au moins un
+  utilisateur regarde et que la page est visible ; page cachée = aucun relevé, tous en mouvement (fiches Carburant et
+  Trafic fermées). Règle inchangée (< 5 km/h pendant 3 s, vitesse inconnue = en mouvement) ; nouvel utilisateur sur une
+  source à l'arrêt confirmé : à l'arrêt tout de suite. Mesure ui-check `releves` (20 s, GPS émulé) : 10 / 20 / 30
+  relevés avec 1 / 2 / 3 utilisateurs en v95, 10 / 10 / 10 en v96. Guidage inchangé.
+
 - [x] **Phase 7d — Satellite hors de France** (v52)
   Orthophotos ouvertes, codées seulement si conditions lues et tuile réelle + CORS vérifiées (Action « Textes
   officiels », 23/11/2026) : Luxembourg (ACT, CC0), Bruxelles (UrbIS, CC0), Suisse (swisstopo SWISSIMAGE), Espagne

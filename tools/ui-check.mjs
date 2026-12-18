@@ -6993,6 +6993,100 @@ async function profileCheck(browser, base) {
   }
 }
 
+/**
+ * v96 : une seule source de relevés GPS hors guidage (src/lib/park-source.js). GPS émulé, 412×900 jour : appels de
+ * getCurrentPosition comptés sur 20 s avec 1 (🚚 seul), 2 (+ trajet affiché) et 3 (+ Réglages ouvert) utilisateurs ;
+ * attendu ≈ 10 quel que soit le nombre (avant la v96 : ≈ 10 par utilisateur). Appels de renderChoice (ligne du
+ * véhicule redessinée) bornés à l'arrêt. Page cachée : aucun relevé, tout grisé ; visible : relevés repris. En roulant :
+ * 🚚, Carburant et Mes signalements grisés en même temps ; à l'arrêt : actifs ensemble. Textes et sélecteurs en dur :
+ * le même scénario tourne sur l'arbre v95 (mesure « avant », ses ✘ y sont attendus).
+ */
+async function parkSourceCheck(browser, base) {
+  const P = { lon: START[0], lat: START[1] };
+  const { page, ctx, errors } = await open(browser, base, { width: 412, height: 900, voice: true });
+  await page.waitForSelector('.maplibregl-canvas', { timeout: 15000 });
+  await page.evaluate(() => {
+    const g = navigator.geolocation;
+    const orig = g.getCurrentPosition.bind(g);
+    window.__gcp = 0;
+    g.getCurrentPosition = (...a) => { window.__gcp += 1; return orig(...a); };
+    // renderChoice redessine la ligne du véhicule (v95) : un enregistrement par appel.
+    window.__renders = 0;
+    new MutationObserver((list) => { window.__renders += list.length; })
+      .observe(document.querySelector('#route-vehicle'), { childList: true });
+  });
+  const park = () => setGeo(page, { ...P, accuracy: 5, speed: 0 });
+  const roll = () => setGeo(page, { ...P, accuracy: 5, speed: 15 });
+  const setVisibility = (state) => page.evaluate((s) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  const counters = () => page.evaluate(() => ({ gcp: window.__gcp, renders: window.__renders }));
+  const measure = async (ms = 20000) => {
+    await page.waitForTimeout(2000);
+    const a = await counters();
+    await page.waitForTimeout(ms);
+    const b = await counters();
+    return { gcp: b.gcp - a.gcp, renders: b.renders - a.renders };
+  };
+  const states = () => page.evaluate(() => ({
+    vehicle: document.querySelector('#btn-vehicles')?.getAttribute('aria-disabled'),
+    fuel: document.querySelector('#btn-fuel')?.getAttribute('aria-disabled'),
+    reports: document.querySelector('#btn-reports-import')?.getAttribute('aria-disabled'),
+  }));
+  await park();
+
+  // 1 utilisateur : 🚚 seul (aucun trajet, Réglages fermé).
+  const one = await measure();
+  // 2 utilisateurs : + fiche du trajet (Carburant, Trafic, « Éviter le tunnel »).
+  const before = await counters();
+  await computeRoute(page);
+  const drawn = (await counters()).renders - before.renders;
+  check(drawn > 0, 'compteur de renderChoice valide (fiche dessinée au calcul)', `${drawn}`);
+  const two = await measure();
+  // 3 utilisateurs : + Réglages ouvert (Mes signalements).
+  await openSettings(page);
+  const three = await measure();
+  const counts = [one.gcp, two.gcp, three.gcp];
+  const spread = Math.max(...counts) - Math.min(...counts);
+  console.log(`  relevés GPS en 20 s : 1 utilisateur ${one.gcp}, 2 utilisateurs ${two.gcp}, 3 utilisateurs ${three.gcp}`);
+  check(counts.every((n) => n >= 8 && n <= 12) && spread <= 2, 'un seul relevé toutes les 2 s, quel que soit le nombre d\'utilisateurs',
+    `1 : ${one.gcp}, 2 : ${two.gcp}, 3 : ${three.gcp} (attendu 8 à 12, écart ≤ 2)`);
+  check(two.renders <= 5 && three.renders <= 5, 'à l\'arrêt avec un trajet affiché : renderChoice borné (aucune boucle)',
+    `2 : ${two.renders}, 3 : ${three.renders} en 20 s`);
+
+  // En roulant : tout grisé en même temps ; à l'arrêt : tout actif ensemble.
+  let s = await states();
+  check(s.vehicle === 'false' && s.fuel === 'false' && s.reports === 'false', 'à l\'arrêt : 🚚, Carburant et Mes signalements actifs', JSON.stringify(s));
+  await roll();
+  await page.waitForTimeout(2600);
+  s = await states();
+  check(s.vehicle === 'true' && s.fuel === 'true' && s.reports === 'true', 'en roulant : 🚚, Carburant et Mes signalements grisés', JSON.stringify(s));
+  await park();
+  await page.waitForSelector('#btn-vehicles:not([aria-disabled="true"])', { timeout: 12000 }).catch(() => {});
+  s = await states();
+  check(s.vehicle === 'false' && s.fuel === 'false' && s.reports === 'false', 'de nouveau à l\'arrêt : actifs ensemble', JSON.stringify(s));
+  const r = await measure(8000);
+  check(r.renders <= 3, 'à l\'arrêt après un roulage : renderChoice borné', `${r.renders} en 8 s`);
+
+  // Page cachée : aucun relevé, tout grisé ; visible : relevés repris, 🚚 actif à l'arrêt.
+  await setVisibility('hidden');
+  await page.waitForTimeout(300);
+  s = await states();
+  const hidden = await measure(6000);
+  check(hidden.gcp === 0, 'page cachée : aucun relevé', `${hidden.gcp} en 6 s`);
+  check(s.vehicle === 'true' && s.fuel === 'true' && s.reports === 'true', 'page cachée : tout grisé (en mouvement)', JSON.stringify(s));
+  await setVisibility('visible');
+  const back = await measure(6000);
+  check(back.gcp >= 2, 'page visible : relevés repris', `${back.gcp} en 6 s`);
+  check(await page.waitForSelector('#btn-vehicles:not([aria-disabled="true"])', { timeout: 12000 }).then(() => true, () => false),
+    'page visible, à l\'arrêt : 🚚 actif');
+  const said = await page.evaluate(() => window.__spoken ?? []);
+  check(said.length === 0, 'rien dit', said.join(' | '));
+  check(errors.length === 0, 'aucune erreur JavaScript', errors.join(' | '));
+  await ctx.close();
+}
+
 const only = process.argv[2];
 try {
   const all = { layout: layoutChecks, long: longTextCheck, satellite: async (b, u) => { await satelliteThemeCheck(b, u); await satelliteBuildingsCheck(b, u); await satelliteAbroadCheck(b, u); }, context: contextLossCheck,
@@ -7004,7 +7098,7 @@ try {
     recommande: recommendedTunnelCheck, autres: otherRoutesCheck, reprise: repriseCheck, camion: truckIconCheck,
     carburant: fuelCheck, trafic: trafficCheck, etapes: stopsCheck, 'ligne-etape': stopLineCheck, historique: historyCheck, limites: ruleLimitsCheck,
     preparation: preparationCheck, suggestions: suggestionsCheck, signalements: reportsCheck, lieux: savedPlacesCheck, ami: reportsShareCheck, partage: gpxShareCheck,
-    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck, profil: profileCheck };
+    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck, profil: profileCheck, releves: parkSourceCheck };
   for (const [name, fn] of Object.entries(all)) {
     if (only && only !== name) continue;
     console.log(`\n— ${name}`);
