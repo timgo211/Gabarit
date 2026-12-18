@@ -104,6 +104,11 @@ description: Carte détaillée des fichiers de Gabarit : rôle de chaque module 
     `withoutSecrets`), UI `src/ui/route-save.js` (IndexedDB), `resumeNavigation` de `navigation.js` ; tests
     `tests/route-save.test.js`, `tests/route-store.test.js` (faux IndexedDB : absent, refusé, bloqué, plein) ; `src/ui/route-arrows.js` (chevrons et pastilles de manœuvre), `maneuverMarks`,
     `roadPillBox`, `exitLine` de `nav-layout.js`
+  - v95 : `trip-vehicle.js` (profil du trajet affiché : `vehicleFingerprint`, `vehicleChangeAction`,
+    `alternativesVehicle`, `canEditVehicles`, `vehicleLineParts`, textes `TRIP_VEHICLE`) ; `route-save.js` :
+    `vehicleKey`, `resumeVehicleMatch` ; `vehicle.js` : `WEIGHT_HINT` ; UI `src/ui/vehicles.js` (🚚 à l'arrêt),
+    `clearTrip` / `checkTripVehicle` d'`app.js` ; tests `tests/trip-vehicle.test.js`, `tests/route-save.test.js` ;
+    ui-check `profil`
   - phase 12a bis : `weight-convert.js` (Action : voies maxweight / maxweight:hgv en tonnes, drapeau desserte
     hgv=destination|delivery ou maxweight:conditional, mêmes filtrage osmium et cases de 1° que les ponts,
     `data/poids-osm/`, 5 Mo / 30 Mo, simplification 3 → 8 → 20 m si trop gros, chemin 190520091 écrit dans le journal),

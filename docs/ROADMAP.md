@@ -773,6 +773,16 @@ la même conversation, dans l'ordre indiqué). Phases 7d et 3 : chacune seule, c
   - [ ] Navigation qui continue en arrière-plan (voix, GPS) : impossible en PWA sur Android Chrome (page gelée, GPS et
     écran allumé arrêtés) ; seule voie : appli Android native. À décider.
 
+- [x] **Profil du véhicule à l'arrêt seulement (v95)** (relecture du 18/12/2026 : 🚚 utilisable en roulant, profil
+  changé après un calcul sans effet sur la fiche, « Autres itinéraires » avec le profil actif) : 🚚 et fenêtre
+  « Véhicules » actifs à l'arrêt seulement (`createPlanPark`, vitesse inconnue = en mouvement ; fenêtre grisée, pas
+  fermée) ; profil actif ou ADR changé avec un trajet affiché → fiches, tracé et « Démarrer » effacés, départ / arrivée
+  / étapes gardés, « Véhicule ou chargement ADR changé : recalcule le trajet. », aucun recalcul (`trip-vehicle.js` :
+  empreinte du profil, contrôlée aussi à l'affichage et à la reprise v53, qui garde `vehicleKey` et remet l'ADR) ;
+  « Autres itinéraires » avec le profil du calcul ; ligne « 🚚 Nom · 44 t · H 4,00 m » au-dessus de « Démarrer » ;
+  libellé « PTAC / PTRA (ensemble) » avec l'aide (IISR, annexe de l'arrêté du 24/11/1967), menu « 44 t (PTAC/PTRA) ».
+  Une sauvegarde v94 (fiche ou guidage en cours) n'est pas reprise une fois après la mise à jour.
+
 - [x] **Phase 7d — Satellite hors de France** (v52)
   Orthophotos ouvertes, codées seulement si conditions lues et tuile réelle + CORS vérifiées (Action « Textes
   officiels », 23/11/2026) : Luxembourg (ACT, CC0), Bruxelles (UrbIS, CC0), Suisse (swisstopo SWISSIMAGE), Espagne
