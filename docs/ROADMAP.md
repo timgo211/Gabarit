@@ -880,3 +880,10 @@ la même conversation, dans l'ordre indiqué). Phases 7d et 3 : chacune seule, c
 ## Hors de portée d'une appli web
 - **Android Auto / CarPlay** : réservés aux applis natives validées par Google ou Apple. Il faudrait réécrire Gabarit
   en appli Android native ; ce n'est pas prévu.
+
+## Idées (non planifiées)
+
+- [ ] **Restaurants et hôtels près d'un parking PL** : chercher dans OpenStreetMap les restaurants et les hôtels
+  proches d'une aire ou d'un parking PL que Gabarit connaît déjà. Affichage à l'arrêt seulement. Rien en roulant, rien
+  à voix haute. Mention « stationnement PL à vérifier ». Source et date de la copie affichées. Origine : veille
+  concurrents (TrucqXL, 18/12/2026). Non planifié.
