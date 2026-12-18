@@ -158,6 +158,8 @@ html, body {
   .app.kbd-open .panel-body { padding-bottom: 60vh; }
 }
 .panel input { scroll-margin-top: 56px; }
+/* v95 : message ramené à l'écran (🚚 touché en roulant) sous la poignée collante, pas dessous. */
+.panel .message { scroll-margin-top: 56px; }
 
 /* Paysage : panneau à gauche, carte à droite. */
 @media (orientation: landscape) and (min-width: 700px) {

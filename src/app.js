@@ -1566,7 +1566,11 @@ const vehiclesUi = createVehicles({
   getData: () => data,
   update,
   canEdit: () => canEditVehicles({ navigating: navigation.active, parked: vehiclePark.parked }),
-  onRefused: (text) => showMessage(messageNode, text, 'info'),
+  // 🚚 touché en roulant : le message est en tête du panneau, ramené à l'écran si le panneau a défilé.
+  onRefused: (text) => {
+    showMessage(messageNode, text, 'info');
+    messageNode.scrollIntoView?.({ block: 'nearest' });
+  },
 });
 function syncVehiclePark() {
   vehiclePark.watch(!navigation.active && document.visibilityState === 'visible');
