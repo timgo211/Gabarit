@@ -1,4 +1,8 @@
 // Écran Véhicules : liste, profil actif, création / modification / suppression.
+// v95 : à l'arrêt seulement (Code de la route art. R412-6-2 : aucune saisie en roulant ; même règle que Réglages ›
+// Mes signalements, canEditVehicles de trip-vehicle.js) : 🚚 grisé en roulant (toucher = message) ; fenêtre ouverte
+// quand le camion repart : grisée (pas fermée : valeurs tapées gardées), « Annuler » et ✕ restent actifs ; contrôle
+// refait au moment d'enregistrer, d'utiliser ou de supprimer. Effacement du trajet affiché : app.js (update).
 
 import { $, el, wireDialog } from './dom.js';
 import {
@@ -7,6 +11,7 @@ import {
 import { BAN_STATUS } from '../lib/hgv-bans.js';
 import { adrSummary } from '../lib/adr-settings.js';
 import { AXLE_AMOUNTS } from '../lib/foreign-tolls.js';
+import { TRIP_VEHICLE } from '../lib/trip-vehicle.js';
 
 const fmt = (x) => (x === null || x === undefined ? '' : String(x).replace('.', ','));
 
@@ -29,14 +34,39 @@ function dims(v, adr = null) {
 }
 
 /**
- * @param {{ getData:()=>object, update:(fn:(data)=>object)=>void }} ctx
+ * @param {{ getData:()=>object, update:(fn:(data)=>object)=>void, canEdit:()=>boolean, onRefused?:(text:string)=>void }} ctx
+ *   canEdit : hors guidage et à l'arrêt confirmé ; onRefused : message visible (🚚 touché en roulant)
  */
 export function createVehicles(ctx) {
   const dlg = $('#dlg-vehicles');
   const body = $('#vehicles-body');
+  const btn = $('#btn-vehicles');
   wireDialog(dlg);
+  let view = 'list';
+  let currentForm = null;
+  const allowed = () => ctx.canEdit() === true;
+  const parkHint = (ok) => el('p', { class: 'hint vehicles-park-hint', role: 'status', text: TRIP_VEHICLE.PARKED_ONLY_TEXT, hidden: ok ? true : null });
+
+  function renderButton() {
+    const ok = allowed();
+    btn.setAttribute('aria-disabled', String(!ok));
+    btn.setAttribute('aria-label', ok ? TRIP_VEHICLE.BUTTON_LABEL : TRIP_VEHICLE.BUTTON_PARKED_LABEL);
+    btn.title = ok ? '' : TRIP_VEHICLE.PARKED_ONLY_TEXT;
+  }
+
+  /** Formulaire ouvert : champs et « Enregistrer » grisés en roulant (valeurs gardées) ; « Annuler » reste actif. */
+  function syncForm() {
+    if (!currentForm) return;
+    const ok = allowed();
+    for (const c of currentForm.querySelectorAll('input, select, button[type="submit"]')) c.disabled = !ok;
+    const hint = currentForm.querySelector('.vehicles-park-hint');
+    if (hint) hint.hidden = ok;
+  }
 
   function renderList() {
+    view = 'list';
+    currentForm = null;
+    const ok = allowed();
     const data = ctx.getData();
     const cards = data.vehicles.map((v) => {
       const active = v.id === data.activeVehicleId;
@@ -45,14 +75,20 @@ export function createVehicles(ctx) {
         el('p', { class: 'dims', text: dims(v, active ? data.settings?.adr : null) }),
         el('div', { class: 'row' }, [
           active ? null : el('button', {
-            type: 'button', class: 'btn btn-primary', text: 'Utiliser',
-            onclick: () => { ctx.update((d) => ({ ...d, activeVehicleId: v.id })); renderList(); },
-          }),
-          el('button', { type: 'button', class: 'btn', text: 'Modifier', onclick: () => renderForm(v) }),
-          data.vehicles.length > 1 ? el('button', {
-            type: 'button', class: 'btn btn-danger', text: 'Supprimer',
+            type: 'button', class: 'btn btn-primary', text: 'Utiliser', disabled: !ok,
             onclick: () => {
+              if (!allowed()) { renderList(); return; }
+              ctx.update((d) => ({ ...d, activeVehicleId: v.id }));
+              renderList();
+            },
+          }),
+          el('button', { type: 'button', class: 'btn', text: 'Modifier', disabled: !ok, onclick: () => { if (allowed()) renderForm(v); else renderList(); } }),
+          data.vehicles.length > 1 ? el('button', {
+            type: 'button', class: 'btn btn-danger', text: 'Supprimer', disabled: !ok,
+            onclick: () => {
+              if (!allowed()) { renderList(); return; }
               if (!window.confirm(`Supprimer « ${v.name} » ?`)) return;
+              if (!allowed()) { renderList(); return; } // le camion est reparti pendant la question
               ctx.update((d) => {
                 const vehicles = d.vehicles.filter((o) => o.id !== v.id);
                 const activeVehicleId = d.activeVehicleId === v.id ? vehicles[0].id : d.activeVehicleId;
@@ -65,24 +101,32 @@ export function createVehicles(ctx) {
       ]);
     });
     body.replaceChildren(
+      parkHint(ok),
       ...cards,
-      el('button', { type: 'button', class: 'btn btn-primary btn-big', text: '+ Nouveau véhicule', onclick: () => renderForm(null) }),
+      el('button', {
+        type: 'button', class: 'btn btn-primary btn-big', text: '+ Nouveau véhicule', disabled: !ok,
+        onclick: () => { if (allowed()) renderForm(null); else renderList(); },
+      }),
     );
   }
 
   function numberField(key, value) {
     const def = NUMERIC_FIELDS[key];
     const id = `veh-${key}`;
-    return el('div', {}, [
+    // v95 : champ avec une aide (poids : PTAC / PTRA) sur toute la largeur, aide sous le champ.
+    return el('div', def.hint ? { class: 'full' } : {}, [
       el('label', { for: id, text: `${def.label} (${def.unit})${def.required ? '' : ' — facultatif'}` }),
-      el('input', { id, name: key, inputmode: 'decimal', value: fmt(value), autocomplete: 'off' }),
+      el('input', { id, name: key, inputmode: 'decimal', value: fmt(value), autocomplete: 'off', 'aria-describedby': def.hint ? `${id}-hint` : null }),
+      def.hint ? el('p', { class: 'hint', id: `${id}-hint`, text: def.hint }) : null,
       el('p', { class: 'err', 'data-err': key }),
     ]);
   }
 
   function renderForm(existing) {
+    view = 'form';
     const v = existing ?? { ...defaultVehicle(), name: '' };
     const form = el('form', { class: 'vehicle-form card', novalidate: true }, [
+      el('p', { class: 'hint vehicles-park-hint full', role: 'status', text: TRIP_VEHICLE.PARKED_ONLY_TEXT, hidden: true }),
       el('div', { class: 'full' }, [
         el('label', { for: 'veh-name', text: 'Nom' }),
         el('input', { id: 'veh-name', name: 'name', type: 'text', value: v.name, maxlength: 40, placeholder: 'Ex. : Porteur 19 t' }),
@@ -139,6 +183,7 @@ export function createVehicles(ctx) {
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!allowed()) { syncForm(); return; } // en roulant : rien enregistré, valeurs gardées
       const fd = new FormData(form);
       const raw = Object.fromEntries(fd.entries());
       raw.id = v.id;
@@ -160,11 +205,25 @@ export function createVehicles(ctx) {
     });
 
     body.replaceChildren(el('h3', { text: existing ? `Modifier « ${existing.name} »` : 'Nouveau véhicule' }), form);
-    form.querySelector('input')?.focus();
+    currentForm = form;
+    syncForm();
+    form.querySelector('input:not(:disabled)')?.focus();
   }
 
-  $('#btn-vehicles').addEventListener('click', () => {
+  btn.addEventListener('click', () => {
+    if (!allowed()) { ctx.onRefused?.(TRIP_VEHICLE.PARKED_TEXT); return; }
     renderList();
     dlg.showModal();
   });
+  renderButton();
+
+  return {
+    /** Arrêt ↔ roulage (relevés GPS) : 🚚, liste ou formulaire ouverts mis à jour sur place. */
+    refresh() {
+      renderButton();
+      if (!dlg.open) return;
+      if (view === 'list') renderList();
+      else syncForm();
+    },
+  };
 }

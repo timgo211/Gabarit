@@ -171,6 +171,7 @@ async function open(browser, base, {
   tollsFile = undefined, tollsNetwork = null, sw = false, streets = false, nightLevel = undefined, buildings = false,
   bridgesCopy = null, settings = null, restrictions = null, weightsCopy = null, dialogCopy = null, speedsCopy = null, directionsCopy = null, placesCopy = null, lanesCopy = null,
   start = START, fuel = null, pelias = null, reports = null, axesCopy = 'repo', sensitiveCopy = 'repo', traffic = null,
+  vehicles = null, activeVehicleId = 'v1',
 } = {}) {
   const ctx = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true, isMobile: width < 700,
@@ -207,18 +208,19 @@ async function open(browser, base, {
       }
     });
   }
-  await ctx.addInitScript(({ theme: t, layer: l, vehicle: v, voice: on, nightLevel: nl, extra, restr, rep }) => {
+  // v95 : opts.vehicles (plusieurs profils) et opts.activeVehicleId ; sinon un seul profil (opts.vehicle ou le semi).
+  await ctx.addInitScript(({ theme: t, layer: l, vehicle: v, vehicles: vs, active, voice: on, nightLevel: nl, extra, restr, rep }) => {
     if (sessionStorage.getItem('ui-check-init')) return;
     sessionStorage.setItem('ui-check-init', '1');
     localStorage.setItem('gabarit.orsKey', 'cle-factice-de-test');
     localStorage.setItem('gabarit.data', JSON.stringify({
-      version: 1, vehicles: [v ?? { id: 'v1', name: 'Semi-remorque frigorifique 44 t', height: 4, width: 2.55, length: 16.5,
+      version: 1, vehicles: vs ?? [v ?? { id: 'v1', name: 'Semi-remorque frigorifique 44 t', height: 4, width: 2.55, length: 16.5,
         weight: 44, axleload: 11.5, maxSpeed: 90 }],
-      activeVehicleId: 'v1', settings: { theme: t, mapLayer: l, voice: on, ...(nl ? { nightMapLevel: nl } : {}), ...(extra ?? {}) },
+      activeVehicleId: active, settings: { theme: t, mapLayer: l, voice: on, ...(nl ? { nightMapLevel: nl } : {}), ...(extra ?? {}) },
       ...(restr ? { restrictions: restr } : {}),
       ...(rep ? { reports: rep } : {}),
     }));
-  }, { theme, layer, vehicle, voice, nightLevel, extra: settings, restr: restrictions, rep: reports });
+  }, { theme, layer, vehicle, vehicles, active: activeVehicleId, voice, nightLevel, extra: settings, restr: restrictions, rep: reports });
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
     const url = route.request().url();
     if (url.includes('unpkg.com/maplibre-gl')) {
@@ -711,6 +713,16 @@ async function openSettings(page) {
   await page.evaluate(() => {
     for (const b of document.querySelectorAll('#dlg-settings section[data-section]:not([data-section="credits"]) .section-toggle[aria-expanded="false"]')) b.click();
   });
+}
+
+/**
+ * v95 : 🚚 actif à l'arrêt seulement (relevés GPS toutes les 2 s, < 5 km/h pendant 3 s, vitesse inconnue = en
+ * mouvement) : attend qu'il le soit (4 à 6 s après l'ouverture avec la position fixe du contexte), puis ouvre la fenêtre.
+ */
+async function openVehicles(page) {
+  await page.waitForSelector('#btn-vehicles:not([aria-disabled="true"])', { timeout: 20000 });
+  await page.click('#btn-vehicles');
+  await page.waitForSelector('#dlg-vehicles[open]', { timeout: 5000 });
 }
 
 async function setTheme(page, mode) {
@@ -2079,7 +2091,7 @@ async function adrCheck(browser, base) {
     check(!enotes.some((t) => /^Tunnel de Test/.test(t)) && enotes.some((t) => /^Code tunnel non renseigné/.test(t)),
       `${width} px : code vide, aucune alerte tunnel`, enotes.join(' | '));
     // Formulaire du véhicule : plus aucun champ ADR.
-    await empty.page.click('#btn-vehicles');
+    await openVehicles(empty.page);
     await empty.page.click('#vehicles-body .btn:has-text("Modifier")');
     check(await empty.page.locator('.vehicle-form [name="hazmat"], .vehicle-form [name="tunnelCode"], .vehicle-form [name="adrClass"], .vehicle-form [name="unNumber"]').count() === 0
       && /Matières dangereuses \(ADR\) : dans Réglages/.test(await empty.page.textContent('.vehicle-form')), `${width} px : profil sans champs ADR (renvoi vers Réglages)`);
@@ -2112,7 +2124,7 @@ async function adrCheck(browser, base) {
     await empty.page.check('#adr-enabled');
     check(await empty.page.isVisible('#adr-tunnel'), `${width} px : champs ADR affichés (case cochée)`);
     await empty.page.click('#dlg-settings [data-close]');
-    await empty.page.click('#btn-vehicles');
+    await openVehicles(empty.page);
     check(/ADR \(code E, classe 3, UN 1202\)/.test(await empty.page.textContent('.vehicle-card.active .dims')), `${width} px : résumé du profil lu dans Réglages (code E)`);
     await empty.page.click('#dlg-vehicles [data-close]');
     await empty.page.click('#btn-route');
@@ -2190,7 +2202,7 @@ async function borderCheck(browser, base) {
     check(/Poids total maximal national : 44 t pour un ensemble de 5 essieux/.test(cards[1].text), `${width} px : Italie, 44 t en national`);
     if (width === 360) {
       // Case « Transport combiné » du profil : enregistrée, l'alerte devient une information.
-      await page.click('#btn-vehicles');
+      await openVehicles(page);
       await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
       check(await page.isVisible('#veh-combined'), '360 px : case « Transport combiné » dans le profil');
       await noHorizontalScroll(page, '360 px profil avec la case transport combiné');
@@ -2204,7 +2216,7 @@ async function borderCheck(browser, base) {
       check(n2.some((n) => n.cls !== 'warn' && /transport combiné : en international, 44 t seulement avec un tracteur à 3 essieux/.test(n.text))
         && !n2.some((n) => /limité à 40 t sauf transport combiné/.test(n.text)), '360 px : transport combiné → information, plus d\'alerte 40 t',
         n2.map((n) => n.text).join(' | '));
-      await page.click('#btn-vehicles');
+      await openVehicles(page);
       await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
       await page.uncheck('#veh-combined');
       await page.click('#vehicles-body button[type="submit"]');
@@ -2269,7 +2281,7 @@ async function borderCheck(browser, base) {
     && /estimation non calculée/.test(maut[0].text) && /Montants à vérifier\. La signalisation fait foi\.Tarifs$/.test(maut[0].text),
   'München → Innsbruck : ligne GO-Maut grise, « à vérifier », A 12 sans estimation', maut.map((x) => `${x.cls}: ${x.text}`).join(' | '));
   check(!/GO-Maut|€\/km/.test(await mi.page.textContent('.route-card[aria-checked="true"]')), 'GO-Maut jamais sur la fiche d\'itinéraire');
-  await mi.page.click('#btn-vehicles');
+  await openVehicles(mi.page);
   await mi.page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
   const axles = await mi.page.$$eval('#veh-axles option', (o) => o.map((x) => x.textContent));
   check(axles.join('|') === 'Non précisé|2 essieux|3 essieux|4 essieux|5 essieux et plus', 'profil : champ « Essieux » (non précisé par défaut)', axles.join('|'));
@@ -2319,7 +2331,7 @@ async function winterCheck(browser, base) {
     await page.screenshot({ path: join(SHOTS, `${width}-hiver.png`) });
     if (width === 360) {
       // Profil : « Remorque » à 3 états, enregistré, consigne unique.
-      await page.click('#btn-vehicles');
+      await openVehicles(page);
       await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
       const opts = await page.$$eval('#veh-trailer option', (o) => o.map((x) => x.textContent));
       check(opts.join('|') === 'Non précisé|Sans remorque|Avec remorque ou semi-remorque', '360 px : « Remorque » à 3 états', opts.join('|'));
@@ -2431,7 +2443,7 @@ async function euroCheck(browser, base) {
     const said = await page.evaluate(() => window.__spoken ?? []);
     check(!said.some((x) => /tunnel|contourn/i.test(x)), `${width} px : « Éviter le tunnel » jamais dit`, said.join(' | '));
     if (width === 360) {
-      await page.click('#btn-vehicles');
+      await openVehicles(page);
       await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
       const opts = await page.$$eval('#veh-euro option', (o) => o.map((x) => x.textContent));
       check(opts[0] === 'Non précisé' && opts.includes('EEV') && opts.length === 9, '360 px : liste « Classe Euro » (non précisé, 0 à 6, EEV)', opts.join('|'));
@@ -2448,7 +2460,7 @@ async function euroCheck(browser, base) {
       check(n6.some((n) => n.cls !== 'warn' && /^Tunnel du Mont-Blanc, vers km 13 : votre classe \(Euro 6\) est admise/.test(n.text)) && !n6.some((n) => /interdit à votre véhicule/.test(n.text)),
         '360 px : après rechargement, Euro 6 admis', n6.map((n) => n.text).join(' | '));
       check(!/Mont-Blanc/.test(await page.textContent('.route-card[aria-checked="true"]')), '360 px : Euro 6, rien sur la fiche d\'itinéraire');
-      await page.click('#btn-vehicles');
+      await openVehicles(page);
       await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
       await page.selectOption('#veh-euro', '');
       await page.click('#vehicles-body button[type="submit"]');
@@ -6652,6 +6664,335 @@ async function settingsSectionsCheck(browser, base) {
   }
 }
 
+/**
+ * v95 : profil du véhicule à l'arrêt seulement (R412-6-2), trajet effacé quand le profil du calcul n'est plus le
+ * profil actif, ligne « 🚚 Nom · poids · hauteur » au-dessus de « Démarrer », libellé « PTAC / PTRA (ensemble) ».
+ * GPS émulé (CDP : vitesse fournie). 412×900 jour : tout ; 900×412 nuit, 360×760 jour, 1280×800 nuit : ligne du
+ * véhicule, 🚚 grisé en roulant, effacement par « Utiliser », libellé et aide du poids.
+ * Textes écrits en dur (pas d'import de src/lib/trip-vehicle.js) : le même scénario tourne sur l'arbre v94 pour les
+ * captures « avant » (ses ✘ y sont attendus).
+ */
+async function profileCheck(browser, base) {
+  const nav = fixture('ors-directions-nav.json');
+  const line = nav.features[0].geometry.coordinates;
+  const P = { lon: line[0][0], lat: line[0][1] };
+  const CHANGED = 'Véhicule ou chargement ADR changé : recalcule le trajet.';
+  const PARKED = "Véhicule : disponible à l'arrêt.";
+  const HINT = "Poids autorisé de la carte grise. Pour un ensemble (semi, train routier) : le PTRA, par exemple 44 t. Les panneaux de poids (B13) visent ce poids, pas le poids réel. Source : annexe de l'arrêté du 24 novembre 1967 (IISR), version consolidée de juin 2022.";
+  const vehicles = [
+    { id: 'v1', name: 'Semi-remorque frigorifique 44 t', height: 4, width: 2.55, length: 16.5, weight: 44, axleload: 11.5, maxSpeed: 70 },
+    { id: 'v2', name: 'Porteur 19 t', height: 3.6, width: 2.55, length: 10, weight: 19, axleload: 11.5, maxSpeed: 90 },
+    { id: 'v3', name: 'Fourgon', height: 2.8, width: 2.2, length: 6.5, weight: 3.5, axleload: null, maxSpeed: 110 },
+  ];
+  const adr = { enabled: true, adrClass: '3', unNumber: '1202', tunnelCode: 'E' };
+  const readSave = (page) => page.evaluate(() => new Promise((resolve) => {
+    const req = indexedDB.open('gabarit-route', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('save');
+    req.onsuccess = () => {
+      const g = req.result.transaction('save').objectStore('save').get('current');
+      g.onsuccess = () => { resolve(g.result ?? null); req.result.close(); };
+      g.onerror = () => resolve(null);
+    };
+    req.onerror = () => resolve(null);
+  }));
+  const hide = (page) => page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const park = (page) => setGeo(page, { ...P, accuracy: 5, speed: 0 });
+  const roll = (page) => setGeo(page, { ...P, accuracy: 5, speed: 15 }); // 54 km/h
+  const active = (page, ms = 12000) => page.waitForSelector('#btn-vehicles:not([aria-disabled="true"])', { timeout: ms }).then(() => true, () => false);
+  const message = (page) => page.evaluate(() => { const m = document.querySelector('#message'); return m && !m.hidden ? m.textContent : ''; });
+  const clearMessage = (page) => page.evaluate(() => { const m = document.querySelector('#message'); m.textContent = ''; m.hidden = true; });
+  const shown = (page) => page.evaluate(() => {
+    const vis = (s) => { const n = document.querySelector(s); return !!n && !n.hidden && n.getClientRects().length > 0; };
+    return {
+      cards: document.querySelectorAll('#summary .route-card').length, summary: vis('#summary'), start: vis('#btn-nav-start'),
+      vehicle: vis('#route-vehicle'), notes: vis('#route-notes'), confirm: vis('#start-confirm'),
+      markers: document.querySelectorAll('.bridge-marker, .stop-marker').length,
+      from: document.querySelector('#from-input').value, to: document.querySelector('#to-input').value,
+    };
+  });
+  const cleared = (s) => s.cards === 0 && !s.start && !s.vehicle && !s.notes && !s.confirm && s.markers === 0;
+  const vehLine = (page) => page.evaluate(() => {
+    const p = document.querySelector('#route-vehicle');
+    const start = document.querySelector('#btn-nav-start');
+    if (!p || p.hidden || !p.getClientRects().length) return { shown: false };
+    const r = p.getBoundingClientRect(); const s = start.getBoundingClientRect();
+    const cs = getComputedStyle(p);
+    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.35;
+    const parts = [...p.querySelectorAll('.route-vehicle-part')];
+    return {
+      shown: true, text: p.textContent, above: r.bottom <= s.top + 0.5 && s.top - r.bottom < 40, inMenu: !!p.closest('.trip-info'),
+      lines: Math.round(r.height / lh), clipped: p.scrollWidth > p.clientWidth + 1 || cs.textOverflow === 'ellipsis' || /…/.test(p.textContent),
+      partsWhole: parts.length === 2 && parts.every((n) => n.getClientRects().length === 1),
+      inside: r.left >= -0.5 && r.right <= window.innerWidth + 0.5,
+    };
+  });
+  const button = (page) => page.evaluate(() => {
+    const b = document.querySelector('#btn-vehicles');
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--nav-off-bg)';
+    document.body.append(probe);
+    const off = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const cs = getComputedStyle(b);
+    return { disabled: b.getAttribute('aria-disabled'), label: b.getAttribute('aria-label') ?? '', title: b.title, grey: cs.backgroundColor === off, opacity: cs.opacity };
+  });
+  const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('gabarit.data')));
+  const recompute = async (page) => {
+    await page.click('#btn-route');
+    await page.waitForSelector('#summary .route-card', { timeout: 15000 });
+    await page.waitForTimeout(1200);
+  };
+  const useProfile = async (page, name) => {
+    await page.click(`#vehicles-body .vehicle-card:has-text("${name}") button:has-text("Utiliser")`);
+    await page.waitForTimeout(400);
+  };
+  const lineCheck = async (page, tag, want) => {
+    const l = await vehLine(page);
+    check(l.shown && l.text === want && l.above && !l.inMenu, `${tag} : ligne « ${want} » au-dessus de « Démarrer », hors du menu`, JSON.stringify(l));
+    check(l.shown && !l.clipped && l.partsWhole && l.inside && l.lines <= 2, `${tag} : ligne du véhicule entière (jamais « … », 2 lignes au plus)`, `${l.lines} ligne(s)`);
+  };
+  const labelCheck = async (page, tag, w, h, theme) => {
+    await openVehicles(page);
+    await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
+    const f = await page.evaluate(() => {
+      const input = document.querySelector('#veh-weight');
+      const hint = document.querySelector('#veh-weight-hint');
+      return { label: document.querySelector('label[for="veh-weight"]')?.textContent, hint: hint?.textContent, by: input?.getAttribute('aria-describedby') };
+    });
+    check(f.label === 'PTAC / PTRA (ensemble) (t)', `${tag} : libellé « PTAC / PTRA (ensemble) »`, f.label);
+    check(f.hint === HINT && f.by === 'veh-weight-hint', `${tag} : aide du poids sous le champ, avec la source`, (f.hint ?? '').slice(0, 60));
+    await noHorizontalScroll(page, `${tag} formulaire du profil`);
+    await page.locator('#veh-weight').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SHOTS, `profil-${w}x${h}-${theme}-poids.png`) });
+    await page.click('#vehicles-body button:has-text("Annuler")');
+    await page.click('#dlg-vehicles [data-close]');
+  };
+
+  for (const [width, height, theme] of [[412, 900, 'day'], [900, 412, 'night'], [360, 760, 'day'], [1280, 800, 'night']]) {
+    const tag = `${width}×${height} ${theme === 'day' ? 'jour' : 'nuit'}`;
+    const full = width === 412;
+    const bodies = [];
+    let delay = 0;
+    const { page, ctx, errors, stats } = await open(browser, base, {
+      width, height, theme, voice: true, vehicles, activeVehicleId: 'v1', settings: { adr },
+      directions: async (body) => {
+        bodies.push(body);
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        return body.alternative_routes ? fixture('ors-directions-alternatives.json') : nav;
+      },
+    });
+    page.on('dialog', (d) => d.accept());
+    await park(page);
+
+    // Calcul (ADR actif, vitesse max 70 envoyée à 80) : fiche gardée, aucun message (empreinte du profil du calcul
+    // = profil actif).
+    await computeRoute(page);
+    const last = bodies.at(-1) ?? {};
+    check(last.maximum_speed === 80 && last.options?.profile_params?.restrictions?.hazmat === true,
+      `${tag} : requête avec vitesse 80 (profil 70) et matières dangereuses`, JSON.stringify({ s: last.maximum_speed, h: last.options?.profile_params?.restrictions?.hazmat }));
+    await lineCheck(page, tag, '🚚 Semi-remorque frigorifique 44 t · 44 t · H 4,00 m');
+    await page.locator('#btn-nav-start').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(SHOTS, `profil-${width}x${height}-${theme}-fiche.png`) });
+    if (full) {
+      await page.waitForTimeout(6000);
+      let s = await shown(page);
+      check(s.cards > 0 && s.start && !(await message(page)).includes(CHANGED), `${tag} : même profil, fiche gardée 6 s après le calcul, aucun message`, JSON.stringify(s));
+      const cards = await page.locator('#summary .route-card').count();
+      if (cards > 1) {
+        await page.locator('#summary .route-card').nth(cards - 1).click();
+        await page.waitForTimeout(800);
+      }
+      s = await shown(page);
+      check(s.cards === cards && s.start && !(await message(page)).includes(CHANGED), `${tag} : autre fiche choisie (${cards} fiches), fiche gardée`, JSON.stringify(s));
+      await openTripInfo(page);
+      check(/44 t \(PTAC\/PTRA\)/.test(await page.textContent('#route-notes')),
+        `${tag} : menu « 44 t (PTAC/PTRA) »`);
+    }
+
+    // En roulant : 🚚 grisé, toucher → message, fenêtre non ouverte ; trajet affiché inchangé.
+    await roll(page);
+    await page.waitForTimeout(2600);
+    let b = await button(page);
+    check(b.disabled === 'true' && /disponible à l'arrêt/.test(b.label) && b.grey && b.opacity === '1', `${tag} : en roulant, 🚚 grisé (« disponible à l'arrêt »)`, JSON.stringify(b));
+    await page.click('#btn-vehicles', { force: true }); // aria-disabled : Playwright le croit inactif, le doigt le touche
+    await page.waitForTimeout(300);
+    check(!(await page.isVisible('#dlg-vehicles')) && (await message(page)) === PARKED, `${tag} : 🚚 touché en roulant → « ${PARKED} », fenêtre fermée`, await message(page));
+    const inView = await page.evaluate(() => {
+      const m = document.querySelector('#message').getBoundingClientRect();
+      const p = document.querySelector('.panel')?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+      const grip = document.querySelector('#btn-panel-grip')?.getBoundingClientRect() ?? { bottom: p.top };
+      return m.height > 0 && m.top >= Math.max(p.top, grip.bottom) - 0.5 && m.bottom <= Math.min(p.bottom, window.innerHeight) + 0.5;
+    });
+    check(inView, `${tag} : message visible à l'écran (panneau défilé)`);
+    await page.screenshot({ path: join(SHOTS, `profil-${width}x${height}-${theme}-roulant.png`) });
+    check((await shown(page)).cards > 0, `${tag} : en roulant, trajet affiché inchangé`);
+    if (await page.isVisible('#dlg-vehicles')) await page.click('#dlg-vehicles [data-close]');
+
+    // À l'arrêt : pas avant 3 s (< 5 km/h pendant 3 s), puis actif.
+    await park(page);
+    await page.waitForTimeout(1000);
+    check((await button(page)).disabled === 'true', `${tag} : 1 s après l'arrêt, 🚚 encore grisé`);
+    check(await active(page), `${tag} : à l'arrêt depuis 3 s, 🚚 actif`);
+
+    if (full) {
+      // Vitesse inconnue : position indisponible, puis précision > 50 m sans vitesse → grisé.
+      await cdps.get(page).send('Emulation.setGeolocationOverride', {});
+      await page.waitForTimeout(2600);
+      check((await button(page)).disabled === 'true', `${tag} : GPS sans position (vitesse inconnue) → 🚚 grisé`);
+      await park(page);
+      check(await active(page), `${tag} : GPS revenu, arrêt → actif`);
+      await setGeo(page, { ...P, accuracy: 80 });
+      await page.waitForTimeout(2600);
+      check((await button(page)).disabled === 'true', `${tag} : précision 80 m sans vitesse → 🚚 grisé`);
+      await park(page);
+      check(await active(page), `${tag} : arrêt → actif`);
+
+      // Fenêtre ouverte puis le camion repart : grisée, pas fermée, valeurs tapées gardées ; rien enregistré.
+      await openVehicles(page);
+      const listOn = await page.$$eval('#vehicles-body button', (n) => n.filter((x) => /Utiliser|Modifier|Supprimer|Nouveau/.test(x.textContent)).map((x) => x.disabled));
+      check(listOn.length >= 6 && listOn.every((d) => !d), `${tag} : à l'arrêt, boutons de la liste actifs`, listOn.join(','));
+      await page.click('#vehicles-body .vehicle-card:has-text("Fourgon") button:has-text("Modifier")');
+      await page.fill('#veh-name', 'Fourgon modifié');
+      await roll(page);
+      await page.waitForTimeout(2600);
+      const form = await page.evaluate(() => ({
+        open: document.querySelector('#dlg-vehicles').open,
+        fields: [...document.querySelectorAll('.vehicle-form input, .vehicle-form select, .vehicle-form button[type="submit"]')].map((n) => n.disabled),
+        hint: (() => { const h = document.querySelector('.vehicles-park-hint'); return h && !h.hidden ? h.textContent : ''; })(),
+        name: document.querySelector('#veh-name').value,
+        cancel: [...document.querySelectorAll('.vehicle-form button')].find((x) => x.textContent === 'Annuler')?.disabled,
+      }));
+      check(form.open && form.fields.length > 5 && form.fields.every(Boolean) && form.hint === "Disponible à l'arrêt" && form.name === 'Fourgon modifié' && form.cancel === false,
+        `${tag} : fenêtre ouverte en roulant → champs et « Enregistrer » grisés, « Disponible à l'arrêt », valeur gardée, « Annuler » actif`, JSON.stringify({ ...form, fields: form.fields.length }));
+      await page.screenshot({ path: join(SHOTS, `profil-${width}x${height}-${theme}-fenetre-roulant.png`) });
+      await page.evaluate(() => document.querySelector('.vehicle-form').requestSubmit());
+      await page.waitForTimeout(300);
+      check((await stored(page)).vehicles.find((v) => v.id === 'v3').name === 'Fourgon', `${tag} : en roulant, rien enregistré`);
+      await park(page);
+      await page.waitForSelector('.vehicle-form #veh-name:not([disabled])', { timeout: 12000 }).catch(() => {});
+      check(await page.inputValue('#veh-name') === 'Fourgon modifié' && await page.isEnabled('.vehicle-form button[type="submit"]'), `${tag} : à l'arrêt, champs actifs, valeur gardée`);
+      await page.click('.vehicle-form button[type="submit"]');
+      await page.waitForTimeout(500);
+      let s = await shown(page);
+      check((await stored(page)).vehicles.find((v) => v.id === 'v3').name === 'Fourgon modifié' && s.cards > 0 && s.start && !(await message(page)).includes(CHANGED),
+        `${tag} : profil non actif modifié → enregistré, trajet gardé`, JSON.stringify(s));
+      // Liste ouverte en roulant : Utiliser, Modifier, Supprimer, + Nouveau grisés.
+      await roll(page);
+      await page.waitForTimeout(2600);
+      const listOff = await page.$$eval('#vehicles-body button', (n) => n.filter((x) => /Utiliser|Modifier|Supprimer|Nouveau/.test(x.textContent)).map((x) => x.disabled));
+      check(listOff.length >= 6 && listOff.every(Boolean) && await page.isVisible('#vehicles-body .vehicles-park-hint'), `${tag} : liste en roulant, boutons grisés, « Disponible à l'arrêt »`, listOff.join(','));
+      await page.screenshot({ path: join(SHOTS, `profil-${width}x${height}-${theme}-liste-roulant.png`) });
+      await park(page);
+      await page.waitForSelector('#vehicles-body button:has-text("Utiliser"):not([disabled])', { timeout: 12000 }).catch(() => {});
+      // « Enregistrer » du profil actif sans rien changer : mêmes valeurs → trajet gardé.
+      await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
+      await page.click('.vehicle-form button[type="submit"]');
+      await page.waitForTimeout(500);
+      s = await shown(page);
+      check(s.cards > 0 && s.start && !(await message(page)).includes(CHANGED), `${tag} : profil actif réenregistré sans changement → trajet gardé`, JSON.stringify(s));
+    } else {
+      await openVehicles(page);
+    }
+
+    // « Utiliser » un autre profil : fiches, tracé, repères, « Démarrer » effacés ; champs gardés ; aucune requête.
+    const calls = stats.directions;
+    await useProfile(page, 'Porteur 19 t');
+    await page.click('#dlg-vehicles [data-close]');
+    let s = await shown(page);
+    const drawn = await drawnRoutes(page);
+    check(cleared(s) && drawn.features === 0, `${tag} : « Utiliser » un autre profil → fiches, tracé, ligne du véhicule et « Démarrer » effacés`, JSON.stringify({ ...s, features: drawn.features }));
+    check((await message(page)) === CHANGED, `${tag} : message « ${CHANGED} »`, await message(page));
+    check(s.to.length > 0 && stats.directions === calls, `${tag} : arrivée gardée, aucune requête ORS`, `« ${s.to} », ${calls} → ${stats.directions}`);
+    await page.screenshot({ path: join(SHOTS, `profil-${width}x${height}-${theme}-efface.png`) });
+    await noHorizontalScroll(page, `${tag} trajet effacé`);
+
+    if (full) {
+      // (a) Profil changé pendant le calcul (réponse ORS retardée) : fiches jamais affichées, même message.
+      delay = 3000;
+      await page.click('#btn-route');
+      await page.waitForTimeout(400);
+      await openVehicles(page);
+      await useProfile(page, 'Semi-remorque');
+      await page.click('#dlg-vehicles [data-close]');
+      await clearMessage(page);
+      await page.waitForFunction((t) => document.querySelector('#message')?.textContent === t || document.querySelectorAll('#summary .route-card').length > 0, CHANGED, { timeout: 30000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      s = await shown(page);
+      check(cleared(s) && (await message(page)) === CHANGED && (await readSave(page)) === null,
+        `${tag} : profil changé pendant le calcul → fiches jamais affichées, message, rien gardé`, JSON.stringify(s));
+      delay = 0;
+
+      // Profil actif modifié (hauteur) → effacé ; supprimé → effacé.
+      await recompute(page);
+      await openVehicles(page);
+      await page.click('#vehicles-body .vehicle-card.active button:has-text("Modifier")');
+      await page.fill('#veh-height', '4,1');
+      await page.click('.vehicle-form button[type="submit"]');
+      await page.waitForTimeout(400);
+      await page.click('#dlg-vehicles [data-close]');
+      s = await shown(page);
+      check(cleared(s) && (await message(page)) === CHANGED, `${tag} : profil actif modifié → trajet effacé, message`, JSON.stringify(s));
+      await recompute(page);
+      await lineCheck(page, `${tag} après modification`, '🚚 Semi-remorque frigorifique 44 t · 44 t · H 4,10 m');
+      await openVehicles(page);
+      await page.click('#vehicles-body .vehicle-card.active button:has-text("Supprimer")');
+      await page.waitForTimeout(400);
+      await page.click('#dlg-vehicles [data-close]');
+      s = await shown(page);
+      check(cleared(s) && (await message(page)) === CHANGED, `${tag} : profil actif supprimé → trajet effacé, message`, JSON.stringify(s));
+      await recompute(page);
+      await lineCheck(page, `${tag} après suppression`, '🚚 Porteur 19 t · 19 t · H 3,60 m');
+    }
+
+    await labelCheck(page, tag, width, height, theme);
+
+    if (full) {
+      // Rechargement, même profil : trajet repris sans calcul. Profil changé avant le rechargement : non repris.
+      await hide(page);
+      await page.waitForTimeout(500);
+      let calls2 = stats.directions;
+      await page.reload();
+      await page.waitForSelector('#summary .route-card', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      s = await shown(page);
+      check(s.cards > 0 && s.vehicle && stats.directions === calls2 && !(await message(page)).includes(CHANGED), `${tag} : rechargement, même profil → trajet repris sans calcul`, JSON.stringify(s));
+      await hide(page);
+      await page.waitForTimeout(500);
+      await page.evaluate(() => {
+        const d = JSON.parse(localStorage.getItem('gabarit.data'));
+        d.vehicles = d.vehicles.map((v) => (v.id === d.activeVehicleId ? { ...v, height: 3.9 } : v));
+        localStorage.setItem('gabarit.data', JSON.stringify(d));
+      });
+      calls2 = stats.directions;
+      await page.reload();
+      await page.waitForTimeout(3000);
+      s = await shown(page);
+      check(cleared(s) && (await message(page)) === CHANGED && s.to.length > 0 && stats.directions === calls2 && (await readSave(page)) === null,
+        `${tag} : profil changé avant le rechargement → non repris, message, arrivée remplie, sauvegarde effacée`, JSON.stringify(s));
+      await page.screenshot({ path: join(SHOTS, `profil-${width}x${height}-${theme}-reprise-refusee.png`) });
+
+      // Guidage : ⚙ et 🚚 invisibles (ADR et profil non modifiables) ; après « Quitter », 🚚 actif à l'arrêt.
+      await recompute(page);
+      await park(page);
+      await page.click('#btn-nav-start');
+      await page.waitForSelector('#nav:not([hidden])');
+      await page.waitForTimeout(1500);
+      check(!(await page.isVisible('#btn-settings')) && !(await page.isVisible('#btn-vehicles')), `${tag} : guidage, ⚙ et 🚚 invisibles`);
+      await stopGuidance(page);
+      await page.waitForTimeout(500);
+      await park(page);
+      check(await active(page, 15000), `${tag} : après le guidage, 🚚 actif à l'arrêt`);
+      const said = await page.evaluate(() => window.__spoken ?? []);
+      check(!said.some((x) => /véhicule|profil|chargement|disponible|recalcule/i.test(x)), `${tag} : rien de nouveau dit`, said.join(' | '));
+    }
+    check(errors.length === 0, `${tag} : aucune erreur JavaScript`, errors.join(' | '));
+    await ctx.close();
+  }
+}
+
 const only = process.argv[2];
 try {
   const all = { layout: layoutChecks, long: longTextCheck, satellite: async (b, u) => { await satelliteThemeCheck(b, u); await satelliteBuildingsCheck(b, u); await satelliteAbroadCheck(b, u); }, context: contextLossCheck,
@@ -6663,7 +7004,7 @@ try {
     recommande: recommendedTunnelCheck, autres: otherRoutesCheck, reprise: repriseCheck, camion: truckIconCheck,
     carburant: fuelCheck, trafic: trafficCheck, etapes: stopsCheck, 'ligne-etape': stopLineCheck, historique: historyCheck, limites: ruleLimitsCheck,
     preparation: preparationCheck, suggestions: suggestionsCheck, signalements: reportsCheck, lieux: savedPlacesCheck, ami: reportsShareCheck, partage: gpxShareCheck,
-    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck };
+    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck, profil: profileCheck };
   for (const [name, fn] of Object.entries(all)) {
     if (only && only !== name) continue;
     console.log(`\n— ${name}`);

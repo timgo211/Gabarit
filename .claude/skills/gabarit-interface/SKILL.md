@@ -313,3 +313,21 @@ description: Règles de la carte, du guidage à l'écran, de la mise en page té
   case `#reports-share-notes` (décochée) ; `#reports-import-file` → `parseShareFile` (ne lève jamais) → `previewImport` +
   `window.confirm(previewText)` → `mergeImported` ; refus → rien. Vérifié par `node tools/ui-check.mjs ami`.
 - v69 : import à l'arrêt seulement : `#btn-reports-import` (label, `aria-disabled`) et `#reports-import-file` grisés + `#reports-import-hint` « Disponible à l'arrêt » hors `canImportShare` (getParked de 3a) ; aperçu dans la page `#reports-import-preview` (« Importer » / « Annuler », remplace `window.confirm`) ; « Importer » → `confirmImport`, camion reparti → « Import annulé : camion en mouvement. », rien fusionné.
+- v95, profil du véhicule (`src/lib/trip-vehicle.js`, `src/ui/vehicles.js`, `app.js`) :
+  - 🚚 (`#btn-vehicles`) et fenêtre « Véhicules » à l'arrêt seulement : `vehiclePark` = `createPlanPark` (relevés toutes
+    les 2 s hors guidage tant que la page est visible, arrêtés au départ du guidage, repris à la fin), `canEditVehicles`
+    (= `canEditReports`, hors guidage) ; en roulant : `aria-disabled`, `aria-label` « … (disponible à l'arrêt) »,
+    couleurs `--nav-off-*`, toucher → « Véhicule : disponible à l'arrêt. » (message ramené sous la poignée) ; fenêtre
+    ouverte : grisée, pas fermée (Utiliser, Modifier, Supprimer, + Nouveau, champs, Enregistrer ; « Annuler » et ✕
+    actifs ; « Disponible à l'arrêt » en tête), contrôle refait au clic et après `window.confirm` ;
+  - trajet affiché dont le profil (`choice.vehicle`, empreinte `vehicleFingerprint` sur les valeurs + ADR) n'est plus
+    `activeVehicle(data)` (hors guidage) : `clearTrip({ forget: true })` (fiches, tracé, repères, ⛔, fiche rouge,
+    question desserte, boutons, « Démarrer », ligne du véhicule, carburant, trafic, mémoire v53) + message unique
+    `TRIP_VEHICLE.CHANGED_TEXT` ; champs gardés ; aucune requête. Contrôlé dans `update()`, en tête de `showChoice` et
+    de `renderChoice` (réponse d'un calcul lancé avant le changement : jamais affichée, ni gardée, ni dans l'historique) ;
+  - reprise v53 : `buildSave` garde `vehicleKey` ; `resumeVehicleMatch` (même id + même empreinte) sinon non reprise,
+    champs remplis, même message ; reprise avec `activeVehicle(data)` (ADR compris) ;
+  - « Autres itinéraires » : `alternativesVehicle(choice)` (profil du calcul, comme le recalcul en route) ;
+  - ligne `#route-vehicle` « 🚚 Nom · 44 t · H 4,00 m » (`vehicleLineParts`) au-dessus de « Démarrer », hors du menu,
+    morceaux insécables, jamais « … » ; poids : libellé « PTAC / PTRA (ensemble) », aide `WEIGHT_HINT`, menu
+    « 44 t (PTAC/PTRA) ». ADR des Réglages : non modifiable en guidage (⚙ caché). Vérifié par `ui-check profil`.

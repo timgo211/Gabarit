@@ -19,7 +19,7 @@ node tools/ui-check.mjs            # ou un scénario : layout | long | satellite
                                    #   | overview | press | areas | foot | rules | drive | adr | draw | border | access | winter
                                    #   | euro | tolls | failed | palette | guidage | bandeau | ponts | restrictions | poids | dialog | recommande | autres | camion
                                    #   | carburant | etapes | historique | limites | preparation | suggestions
-                                   #   | signalements | lieux | ami | trafic
+                                   #   | signalements | lieux | ami | trafic | profil
 ```
 Largeur 360 / 412 / 800 / 1280 px sans défilement horizontal, textes du guidage dans leurs cases, satellite après
 changement de thème (7d : une tuile de couleur par hôte, une position par source codée — LU, Bruxelles, Berne, Madrid,
@@ -223,3 +223,18 @@ test `streets: true` porte une attribution) ; « Autres itinéraires » grisé o
   2 lignes) jamais « Rou… », hors compteur et panneau ; A31 → A6 : « A 31 » au nord, « A 6 » au sud de Beaune ; copie
   absente (412) : « A 31 » comme v93 ; rien dit. `UI_SHOTS_DIR=<dossier>` écrit les captures ailleurs que
   `tools/ui-shots/` (avant / après d'une PR). `pillUnderVehicle` accepte 2 lignes (`.two`).
+- v95 : 🚚 actif à l'arrêt seulement → ouvrir « Véhicules » par `openVehicles(page)` (attend 🚚 actif, 4 à 6 s après
+  l'ouverture avec la position fixe du contexte). Option `vehicles` (liste) et `activeVehicleId` d'`open`.
+  Toucher un bouton `aria-disabled` : `click(…, { force: true })` (Playwright le croit inactif).
+- `profil` (v95) : 3 profils (semi 44 t vitesse 70, porteur 19 t, fourgon), ADR code E ; 412×900 jour (tout), 900×412
+  nuit, 360×760 jour, 1280×800 nuit : requête à 80 km/h avec `hazmat` ; ligne « 🚚 … · 44 t · H 4,00 m » au-dessus de
+  « Démarrer », hors du menu, entière (2 lignes au plus) ; fiche gardée 6 s après et après un autre choix (3 fiches) ;
+  « 44 t (PTAC/PTRA) » ; en roulant 🚚 grisé (`--nav-off-bg`, opaque), toucher → message visible sous la poignée,
+  fenêtre fermée ; 1 s après l'arrêt encore grisé, actif après 3 s ; GPS sans position et précision 80 m sans vitesse →
+  grisé ; fenêtre ouverte puis roulage : champs et « Enregistrer » grisés, valeur tapée gardée, `requestSubmit` → rien
+  enregistré ; liste grisée ; profil non actif modifié et actif réenregistré tel quel → trajet gardé ; « Utiliser » →
+  effacé (fiches, tracé, ligne, « Démarrer »), message, arrivée gardée, 0 requête ; réponse ORS retardée + « Utiliser »
+  pendant le calcul → jamais affichée, rien gardé ; profil actif modifié ou supprimé → effacé ; libellé et aide du poids ;
+  rechargement même profil → repris sans calcul ; profil changé dans `gabarit.data` avant le rechargement → non repris,
+  message, sauvegarde effacée ; guidage : ⚙ et 🚚 invisibles ; rien de nouveau dit. Captures avant (arbre v94) / après
+  avec `UI_SHOTS_DIR`.
