@@ -15,8 +15,13 @@
 // - v55 : étapes (`choice.stops`, 10 au plus) et étapes déjà atteintes (`progress.nextStop`) gardées ; champs
 //   optionnels du même format 1 : une ancienne sauvegarde sans étapes est reprise comme avant ; des étapes présentes
 //   mais illisibles → sauvegarde ignorée.
+// - v95 : empreinte du profil du calcul (`vehicleKey`, vehicleFingerprint de trip-vehicle.js : un hachage, jamais une
+//   copie du profil) ; la fiche n'est reprise que si le profil actif a le même identifiant ET la même empreinte
+//   (resumeVehicleMatch), chargement ADR des Réglages compris ; sinon « Véhicule ou chargement ADR changé :
+//   recalcule le trajet. ». Ancienne sauvegarde sans empreinte : valeurs inconnues → jamais reprise.
 
 import { sanitizeStops } from './stops.js';
+import { vehicleFingerprint } from './trip-vehicle.js';
 import { DETOUR_STATES, DETOUR } from './ban-detour.js';
 import { sanitizeAnswers } from './route-bans.js';
 
@@ -61,11 +66,13 @@ export function buildSave({
   const options = Array.isArray(choice.options) ? choice.options : [];
   if (!options.length || !options.every((o) => validRoute(o?.route))) return null;
   const selected = Number.isInteger(choice.selected) && choice.selected >= 0 && choice.selected < options.length ? choice.selected : 0;
+  const vehicleKey = vehicleFingerprint(choice.vehicle); // v95 : empreinte du profil du calcul ('' sans profil)
   const save = {
     format: ROUTE_SAVE.FORMAT,
     kind,
     savedAt: now,
     vehicleId,
+    ...(vehicleKey ? { vehicleKey } : {}),
     choice: withoutSecrets({
       options,
       selected,
@@ -104,6 +111,7 @@ export function buildSave({
 export function isValidSave(save) {
   if (!save || typeof save !== 'object' || save.format !== ROUTE_SAVE.FORMAT) return false;
   if (!ROUTE_SAVE.KINDS.includes(save.kind) || !isNum(save.savedAt) || typeof save.vehicleId !== 'string' || !save.vehicleId) return false;
+  if (save.vehicleKey !== undefined && typeof save.vehicleKey !== 'string') return false; // v95 : absente = ancienne sauvegarde
   const c = save.choice;
   if (!c || !Array.isArray(c.options) || !c.options.length || !c.options.every((o) => validRoute(o?.route))) return false;
   if (!Number.isInteger(c.selected) || c.selected < 0 || c.selected >= c.options.length) return false;
@@ -151,7 +159,19 @@ export function saveKey(kind, choice) {
 }
 
 /**
+ * v95 : la fiche gardée a-t-elle été calculée avec le profil actif (même identifiant ET même empreinte, chargement ADR
+ * compris) ? Sauvegarde sans empreinte (avant v95) : valeurs inconnues → non.
+ * @param {object} save
+ * @param {object|null} active profil actif avec le chargement ADR (activeVehicle de store.js)
+ */
+export function resumeVehicleMatch(save, active) {
+  if (!active || typeof active !== 'object' || typeof save?.vehicleKey !== 'string' || !save.vehicleKey) return false;
+  return save.vehicleId === active.id && save.vehicleKey === vehicleFingerprint(active);
+}
+
+/**
  * Itinéraires repris : la sauvegarde avec le profil actuel (par son identifiant), prêts pour app.js.
+ * v95 : app.js passe [activeVehicle(data)] (chargement ADR compris) après resumeVehicleMatch.
  * @returns {object|null} choice
  */
 export function restoredChoice(save, vehicles) {

@@ -93,6 +93,7 @@ const APP_FILES = [
   './src/lib/restrictions.js',
   './src/lib/fuel-stations.js',
   './src/lib/route-save.js',
+  './src/lib/trip-vehicle.js', // v95 : profil du trajet affiché
   './src/lib/stops.js',
   './src/lib/area-cluster.js',
   './src/lib/suggest.js',

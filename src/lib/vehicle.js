@@ -46,6 +46,14 @@ export const AXLE_LABELS = Object.freeze({ '': 'Non précisé', 2: '2 essieux', 
 // Voir src/lib/adr-settings.js (reprise des anciens profils, withAdr).
 
 /**
+ * v95 : aide sous le champ du poids. Le panneau B13 vise le poids total autorisé en charge (PTAC) ou le poids total
+ * roulant autorisé (PTRA) d'un ensemble, jamais le poids réel du chargement.
+ * Source : vérifié le 18/12/2026 : IISR, annexe de l'arrêté du 24/11/1967, version consolidée CEREMA juin 2022 ;
+ * Légifrance non lu.
+ */
+export const WEIGHT_HINT = 'Poids autorisé de la carte grise. Pour un ensemble (semi, train routier) : le PTRA, par exemple 44 t. Les panneaux de poids (B13) visent ce poids, pas le poids réel. Source : annexe de l\'arrêté du 24 novembre 1967 (IISR), version consolidée de juin 2022.';
+
+/**
  * Champs numériques : unité, bornes acceptées, obligatoire ou non.
  * Les bornes sont larges (convois exceptionnels possibles) mais écartent les fautes de frappe.
  */
@@ -53,7 +61,8 @@ export const NUMERIC_FIELDS = {
   height: { label: 'Hauteur', unit: 'm', min: 1, max: 6, required: true },
   width: { label: 'Largeur', unit: 'm', min: 1, max: 5, required: true },
   length: { label: 'Longueur', unit: 'm', min: 2, max: 40, required: true },
-  weight: { label: 'PTAC', unit: 't', min: 1, max: 100, required: true },
+  // v95 : clé `weight` inchangée (anciennes sauvegardes et imports) ; libellé PTAC / PTRA (ensemble) et aide.
+  weight: { label: 'PTAC / PTRA (ensemble)', unit: 't', min: 1, max: 100, required: true, hint: WEIGHT_HINT },
   axleload: { label: "Charge à l'essieu", unit: 't', min: 1, max: 30, required: false },
   maxSpeed: { label: 'Vitesse max', unit: 'km/h', min: 30, max: 130, required: true },
   consumption: { label: 'Consommation', unit: 'L/100 km', min: 1, max: 100, required: false },

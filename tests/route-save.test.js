@@ -6,7 +6,11 @@ import { readFileSync } from 'node:fs';
 
 import {
   ROUTE_SAVE, RESUME_QUESTION, buildSave, checkSave, isValidSave, restoredChoice, saveKey, shouldSave, withoutSecrets,
+  resumeVehicleMatch,
 } from '../src/lib/route-save.js';
+import { vehicleFingerprint, TRIP_VEHICLE } from '../src/lib/trip-vehicle.js';
+import { activeVehicle, emptyData } from '../src/lib/store.js';
+import { normalizeVehicle } from '../src/lib/vehicle.js';
 import { parseDirections } from '../src/lib/ors-response.js';
 import { startNavigation, resumeNavigation, updateNavigation } from '../src/lib/navigation.js';
 
@@ -146,4 +150,40 @@ test('v78 : réponses « desserte locale » du trajet gardées et nettoyées', (
   assert.deepEqual(save.choice.localAnswers, { n59: true });
   assert.deepEqual(restoredChoice(save, vehicles).localAnswers, { n59: true });
   assert.deepEqual(restoredChoice(buildSave({ kind: 'plan', choice, vehicleId: 'v1', now: 1 }), vehicles).localAnswers, {});
+});
+
+test('v95 : fiche reprise seulement avec le profil du calcul (même identifiant et mêmes valeurs, ADR compris)', () => {
+  const d = emptyData();
+  const a = normalizeVehicle({ id: 'va', name: 'Semi 44 t', height: 4, width: 2.55, length: 16.5, weight: 44, maxSpeed: 90 });
+  const b = normalizeVehicle({ id: 'vb', name: 'Porteur', height: 3.6, width: 2.55, length: 10, weight: 19, maxSpeed: 90 });
+  const adr = { enabled: true, adrClass: '3', unNumber: '1202', tunnelCode: 'E' };
+  const data = { ...d, vehicles: [a, b], activeVehicleId: 'va', settings: { ...d.settings, adr } };
+  const calc = activeVehicle(data);
+  const save = buildSave({ kind: 'plan', choice: { ...choice, vehicle: calc }, vehicleId: calc.id, now: 1 });
+  assert.equal(save.vehicleKey, vehicleFingerprint(calc), 'empreinte du profil du calcul gardée');
+  assert.equal(save.choice.vehicle, undefined, 'jamais une copie du profil');
+  assert.ok(!JSON.stringify(save).includes('Semi 44 t'), 'aucune valeur du profil en clair');
+  assert.equal(isValidSave(JSON.parse(JSON.stringify(save))), true);
+  // Même profil (nouvel objet, après un aller-retour JSON) : reprise.
+  const copy = JSON.parse(JSON.stringify(save));
+  assert.equal(resumeVehicleMatch(copy, activeVehicle(data)), true);
+  // Reprise avec le chargement ADR des Réglages (oublié avant la v95 : profil retrouvé par son identifiant seul).
+  const back = restoredChoice(copy, [activeVehicle(data)]);
+  assert.equal(back.vehicle.hazmat, true);
+  assert.equal(back.vehicle.tunnelCode, 'E');
+  assert.equal(vehicleFingerprint(back.vehicle), save.vehicleKey);
+  // Autre profil actif, valeurs changées, ADR changé : pas de reprise.
+  assert.equal(resumeVehicleMatch(copy, activeVehicle({ ...data, activeVehicleId: 'vb' })), false, 'autre identifiant');
+  const edited = { ...data, vehicles: [normalizeVehicle({ ...a, weight: 40 }), b] };
+  assert.equal(resumeVehicleMatch(copy, activeVehicle(edited)), false, 'valeurs changées');
+  assert.equal(resumeVehicleMatch(copy, activeVehicle({ ...data, settings: { ...data.settings, adr: { enabled: false } } })), false, 'ADR changé');
+  assert.equal(resumeVehicleMatch(copy, null), false);
+  // Sauvegarde d'avant la v95 (identifiant seul) : valeurs inconnues → jamais reprise ; toujours lisible.
+  const old = JSON.parse(JSON.stringify(save));
+  delete old.vehicleKey;
+  assert.equal(isValidSave(old), true);
+  assert.equal(resumeVehicleMatch(old, activeVehicle(data)), false);
+  // Empreinte d'un autre type : sauvegarde illisible.
+  assert.equal(isValidSave({ ...copy, vehicleKey: 12 }), false);
+  assert.equal(TRIP_VEHICLE.CHANGED_TEXT, 'Véhicule ou chargement ADR changé : recalcule le trajet.');
 });
