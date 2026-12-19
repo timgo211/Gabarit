@@ -11,6 +11,7 @@ import { destinationPoint, haversine, prepareLine, pointAt } from '../src/lib/na
 import { UTURN_SAFE_TEXT } from '../src/lib/nav-guidance.js';
 import { fixture, runFixes } from './helpers.js';
 import { parkedState, PARK } from '../src/lib/nav-layout.js';
+import { FIX_MAX_AGE_MS } from '../src/lib/fix-age.js';
 
 const NAV_ROUTE = parseDirections(fixture('ors-directions-nav.json'));
 const UTURN_ROUTE = parseDirections(fixture('ors-directions-uturn.json'));
@@ -508,6 +509,22 @@ test('à l\'arrêt : trou de plus de 10 s sans vitesse = inconnue, en mouvement'
   const b = { ...a, timestamp: T0 + 12_000 };
   const r = runFixes(updateNavigation, startNavigation(NAV_ROUTE, { now: T0 }), [a, b]);
   assert.equal(r.views[1].parkSpeedKmh, null);
+});
+
+test('v97 : à l\'arrêt : trou de 4,1 s sans vitesse = inconnue ; 3,9 s = déduite ; vitesse du suivi inchangée', () => {
+  assert.equal(FIX_MAX_AGE_MS, 4000);
+  const p = NAV_ROUTE.coordinates[3];
+  const q = destinationPoint(p, 90, 30); // 30 m plus loin
+  const a = { lon: p[0], lat: p[1], accuracy: 5, speed: null, heading: null, timestamp: T0 };
+  const at = (ms) => runFixes(updateNavigation, startNavigation(NAV_ROUTE, { now: T0 }),
+    [a, { ...a, lon: q[0], lat: q[1], timestamp: T0 + ms }]).views[1];
+  assert.equal(at(4100).parkSpeedKmh, null, '4,1 s : relevé précédent trop ancien');
+  assert.ok(Math.abs(at(3900).parkSpeedKmh - (30 / 3.9) * 3.6) < 1, `3,9 s : ${at(3900).parkSpeedKmh}`);
+  assert.ok(Math.abs(at(4000).parkSpeedKmh - 27) < 1, '4 s : encore déduite');
+  // Suivi de route (zoom, voix, recalcul) : vitesse toujours déduite jusqu'à 10 s, comme avant la v97.
+  const six = at(6000);
+  assert.equal(six.parkSpeedKmh, null);
+  assert.ok(Math.abs(six.speedKmh - 18) < 1, `vitesse du suivi après 6 s : ${six.speedKmh}`);
 });
 
 test('à l\'arrêt : vitesse du GPS connue, prise telle quelle', () => {

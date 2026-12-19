@@ -95,6 +95,7 @@ const APP_FILES = [
   './src/lib/route-save.js',
   './src/lib/trip-vehicle.js', // v95 : profil du trajet affiché
   './src/lib/park-source.js', // v96 : source unique des relevés GPS hors guidage
+  './src/lib/fix-age.js', // v97 : relevé GPS de plus de 4 s = en mouvement
   './src/lib/stops.js',
   './src/lib/area-cluster.js',
   './src/lib/suggest.js',

@@ -8,8 +8,13 @@
 // Un utilisateur qui commence à regarder prend l'état partagé : source déjà à l'arrêt confirmé → à l'arrêt tout de
 // suite (mêmes relevés pour tous ; attendre 3 s de plus n'apporterait aucune donnée nouvelle). Chaque action réservée
 // à l'arrêt relit `parked` au moment du toucher.
+// v97 (fix-age.js) : relevé de plus de 4 s = vitesse inconnue = en mouvement. Heure du relevé = heure de réception
+// (now() injecté, jamais pos.timestamp). À chaque tour de 2 s, même pendant une demande en cours : aucun relevé ou
+// relevé trop ancien → tous en mouvement et dernier point oublié (la vitesse suivante n'est jamais déduite d'un vieux
+// point). `parked` relit l'âge au moment de la lecture, même entre deux tours.
 // Sans DOM : navigateur (géolocalisation, minuteurs, horloge, microtâches) injecté, testé sous Node.
-import { parkedState, fixSpeedKmh } from './nav-layout.js';
+import { fixSpeedKmh } from './nav-layout.js';
+import { fixFresh, parkOnFix, parkedAt } from './fix-age.js';
 
 /** Relevé toutes les 2 s, options de getCurrentPosition : inchangés depuis la v48 (plan-park.js). */
 export const PARK_SOURCE = Object.freeze({
@@ -32,7 +37,7 @@ export function createParkSource(env) {
   const users = new Set();
   let visible = env.visible !== false;
   let timer = null;
-  let park = MOVING;
+  let park = MOVING; // { since, parked, at } : at = heure de réception du dernier relevé (v97)
   let last = null;
   let busy = false; // une demande en cours (jamais deux à la fois, même après un arrêt)
   let session = 0; // réponse d'une session arrêtée : ignorée (un vieux relevé fausserait la vitesse déduite)
@@ -42,10 +47,21 @@ export function createParkSource(env) {
     for (const u of [...users]) u.sync();
   }
 
-  function apply(kmh) {
-    park = parkedState(park, kmh, now());
+  /** Relevé reçu (heure t) : parkOnFix oublie l'état si le relevé précédent est trop ancien. */
+  function apply(kmh, t) {
+    park = parkOnFix(park, kmh, t);
     broadcast();
   }
+
+  /** Aucun relevé, GPS absent ou en erreur : tous en mouvement, dernier point oublié. */
+  function moving() {
+    last = null;
+    park = MOVING;
+    broadcast();
+  }
+
+  /** v97 : à l'arrêt à la lecture = arrêt confirmé ET relevé d'au plus 4 s. */
+  const parkedNow = () => parkedAt(park, now());
 
   function reset() {
     last = null;
@@ -53,8 +69,11 @@ export function createParkSource(env) {
   }
 
   function poll() {
-    if (timer === null || busy) return;
-    if (!geo || typeof geo.getCurrentPosition !== 'function') { last = null; apply(null); return; }
+    if (timer === null) return;
+    // v97 : aucun relevé, ou relevé de plus de 4 s (réponse lente, demande encore en cours) → en mouvement pour tous.
+    if (!fixFresh(park.at, now()) && (park !== MOVING || last !== null)) moving();
+    if (busy) return;
+    if (!geo || typeof geo.getCurrentPosition !== 'function') { moving(); return; }
     busy = true;
     const mine = session;
     const done = () => { busy = false; return mine === session && timer !== null; };
@@ -62,15 +81,16 @@ export function createParkSource(env) {
       (pos) => {
         if (!done()) return;
         const c = pos?.coords ?? {};
-        const cur = { lonlat: [c.longitude, c.latitude], t: now(), accuracy: c.accuracy, speed: c.speed };
-        const kmh = fixSpeedKmh(last, cur);
+        const t = now(); // heure de réception (v97), jamais pos.timestamp
+        const cur = { lonlat: [c.longitude, c.latitude], t, accuracy: c.accuracy, speed: c.speed };
+        const prev = last && fixFresh(last.t, t) ? last : null; // v97 : jamais de vitesse déduite d'un vieux point
+        const kmh = fixSpeedKmh(prev, cur);
         last = cur;
-        apply(kmh);
+        apply(kmh, t);
       },
       () => { // refusé, sans position, délai dépassé : tous en mouvement
         if (!done()) return;
-        last = null;
-        apply(null);
+        moving();
       },
       PARK_SOURCE.GEO_OPTIONS,
     );
@@ -105,7 +125,7 @@ export function createParkSource(env) {
       let told = false; // dernier état transmis par onChange
       const u = {
         sync() {
-          const eff = watching && park.parked;
+          const eff = watching && parkedNow();
           if (eff === told) return;
           told = eff;
           onChange?.(eff);
@@ -119,7 +139,7 @@ export function createParkSource(env) {
             users.add(u);
             update();
             // Source déjà à l'arrêt : à l'arrêt tout de suite (getter) ; prévenu à la microtâche si c'est encore vrai.
-            if (park.parked) later(() => { if (watching && park.parked && !told) u.sync(); });
+            if (parkedNow()) later(() => { if (watching && parkedNow() && !told) u.sync(); });
           } else {
             if (!watching) return;
             watching = false;
@@ -128,7 +148,7 @@ export function createParkSource(env) {
             update();
           }
         },
-        get parked() { return watching && park.parked; },
+        get parked() { return watching && parkedNow(); },
       };
     },
     /** Page visible ou cachée (visibilitychange) : cachée = aucun relevé, tous en mouvement. */
@@ -136,7 +156,7 @@ export function createParkSource(env) {
       visible = !!on;
       update();
     },
-    get parked() { return park.parked; },
+    get parked() { return parkedNow(); },
     get running() { return timer !== null; },
     get watchers() { return users.size; },
   };

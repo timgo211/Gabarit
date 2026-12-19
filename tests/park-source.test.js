@@ -299,3 +299,126 @@ test('un onChange qui arrête un autre utilisateur pendant la diffusion : sans e
   assert.equal(b.parked, false);
   assert.ok(logB.length <= 2 && logB.at(-1) !== true);
 });
+
+// ───────── v97 : relevé trop ancien (> 4 s, fix-age.js) = vitesse inconnue = en mouvement ─────────
+// parkedEnv : relevés à 0, 2 et 4 s → horloge à 4 s, dernier relevé reçu à 4 s.
+
+test('v97 : getter entre deux tours : relevé de 3,9 s → à l\'arrêt ; 4,1 s → en mouvement, sans tour ni onChange', () => {
+  const { e, users: [a] } = parkedEnv();
+  assert.equal(e.clock, 4000);
+  e.clock = 4000 + 3900;
+  assert.equal(a.u.parked, true);
+  assert.equal(e.source.parked, true);
+  e.clock = 4000 + 4100;
+  assert.equal(a.u.parked, false, 'relu à la lecture');
+  assert.equal(e.source.parked, false);
+  assert.deepEqual(a.log, [true], 'aucun onChange sans tour');
+  // Un utilisateur qui arrive sur une source dont le relevé est trop ancien : pas à l'arrêt.
+  const b = e.user();
+  b.u.watch(true);
+  e.flush();
+  assert.equal(b.u.parked, false);
+  assert.deepEqual(b.log, []);
+});
+
+test('v97 : tour avec relevé > 4 s (demande en cours) → onChange(false) une fois, une seule demande, dernier point oublié', () => {
+  const { e, users: [a, b] } = parkedEnv(2);
+  const calls = e.calls;
+  e.tick(); // 6 s : demande en cours, relevé de 2 s
+  e.tick(); // 8 s : relevé de 4 s → encore frais
+  assert.equal(a.u.parked, true);
+  assert.deepEqual(a.log, [true]);
+  e.tick(); // 10 s : relevé de 6 s → en mouvement pour tous
+  for (const x of [a, b]) { assert.equal(x.u.parked, false); assert.deepEqual(x.log, [true, false]); }
+  assert.equal(e.calls, calls + 1, 'jamais deux demandes à la fois');
+  for (let i = 0; i < 10; i += 1) e.tick();
+  for (const x of [a, b]) assert.deepEqual(x.log, [true, false], 'aucun onChange en boucle');
+  assert.equal(e.calls, calls + 1);
+  // Réponse tardive sans vitesse, même position : rien à quoi la comparer → inconnue (le vieux point est oublié).
+  e.reply(null, { accuracy: 5 });
+  assert.equal(a.u.parked, false);
+  const t = e.clock;
+  e.run(1, null, { accuracy: 5 }); // déduite 0 km/h depuis le relevé tardif : arrêt compté d'ici
+  e.run(1, null, { accuracy: 5 });
+  assert.equal(a.u.parked, false, '2 s après le premier relevé lent');
+  e.run(1, null, { accuracy: 5 });
+  assert.equal(e.clock - t, 6000);
+  assert.equal(a.u.parked, true, '3 s de nouveau');
+  assert.deepEqual(a.log, [true, false, true]);
+});
+
+test('v97 : réponse lente (6 s) puis rapides → en mouvement dès 4 s dépassées, puis 3 s d\'arrêt de nouveau', () => {
+  const { e, users: [a] } = parkedEnv();
+  e.tick(); // 6 s : demande en cours
+  e.clock = 8100; // entre deux tours
+  assert.equal(a.u.parked, false, 'getter : relevé de 4,1 s');
+  e.tick(); // 10,1 s
+  assert.deepEqual(a.log, [true, false]);
+  e.reply(0); // réponse lente arrivée à 10,1 s, vitesse du GPS 0 : arrêt compté d'ici
+  assert.equal(a.u.parked, false);
+  e.run(1, 0); // 12,1 s
+  assert.equal(a.u.parked, false);
+  e.run(1, 0); // 14,1 s : 4 s ≥ 3 s
+  assert.equal(a.u.parked, true);
+  assert.deepEqual(a.log, [true, false, true]);
+});
+
+test('v97 : deux réponses à 3,9 s d\'écart → arrêt gardé ; 4,1 s → 3 s de nouveau, même sans tour entre les deux', () => {
+  const keep = parkedEnv();
+  keep.e.tick(); // 6 s : demande en cours
+  keep.e.clock = 7900;
+  keep.e.reply(0);
+  assert.equal(keep.users[0].u.parked, true);
+  assert.deepEqual(keep.users[0].log, [true]);
+  const lost = parkedEnv();
+  const [a] = lost.users;
+  lost.e.tick();
+  lost.e.clock = 8100; // aucun tour n'a vu le relevé trop ancien
+  lost.e.reply(0);
+  assert.equal(a.u.parked, false, 'état oublié à la réponse');
+  assert.deepEqual(a.log, [true, false]);
+  lost.e.run(1, 0); // 10,1 s : 2 s
+  assert.equal(a.u.parked, false);
+  lost.e.run(1, 0); // 12,1 s : 4 s
+  assert.equal(a.u.parked, true);
+  assert.deepEqual(a.log, [true, false, true]);
+});
+
+test('v97 : relevé reçu à plus de 4 s du précédent : vitesse jamais déduite de l\'ancien point', () => {
+  const e = makeEnv();
+  const { u } = e.user();
+  u.watch(true);
+  e.reply(null, { accuracy: 5 }); // t = 0 : inconnue
+  e.tick(); // 2 s : demande en cours
+  e.clock = 4100;
+  e.reply(null, { accuracy: 5 }); // même position, 4,1 s après : pas de vitesse déduite
+  e.run(1, null, { accuracy: 5 }); // 6,1 s : déduite 0 (relevé de 2 s) → arrêt compté d'ici
+  e.run(1, null, { accuracy: 5 }); // 8,1 s
+  assert.equal(u.parked, false, '2 s seulement : le relevé de 4,1 s n\'a pas servi de vitesse');
+  e.run(1, null, { accuracy: 5 }); // 10,1 s
+  assert.equal(u.parked, true);
+});
+
+test('v97 : horloge de la tablette reculée → en mouvement, puis 3 s de nouveau', () => {
+  const { e, users: [a] } = parkedEnv();
+  e.clock = 4000 - 60_000;
+  assert.equal(a.u.parked, false, 'âge négatif = trop ancien');
+  e.tick();
+  assert.deepEqual(a.log, [true, false]);
+  e.reply(0);
+  e.run(1, 0);
+  assert.equal(a.u.parked, false);
+  e.run(1, 0);
+  assert.equal(a.u.parked, true);
+});
+
+test('v97 : immobile, relevés réguliers → aucun changement, aucun onChange de plus', () => {
+  const { e, users: [a] } = parkedEnv();
+  for (let i = 0; i < 30; i += 1) {
+    e.run(1, 0);
+    e.clock += 1900; // lecture juste avant le tour suivant : relevé de 1,9 s
+    assert.equal(a.u.parked, true);
+    e.clock -= 1900;
+  }
+  assert.deepEqual(a.log, [true]);
+});
