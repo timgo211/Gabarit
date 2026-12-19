@@ -108,7 +108,7 @@ description: Règles de la carte, du guidage à l'écran, de la mise en page té
   trois niveaux. Tests : textes AA aux trois niveaux, tracé ambre et routes ≥ 3:1 sur le fond Clair (`contrast.test.js`).
 - « À l'arrêt » (`parkedState`, boutons réservés à l'arrêt, « Mon avis ») : vitesse du GPS, sinon déduite des deux
   dernières positions (`view.parkSpeedKmh` du moteur, dérive sous max(précision, `NAV.PARK_DRIFT_MIN_M` = 5 m) = 0) ;
-  inconnue (premier point, trou > 10 s, saut) = en mouvement. La vitesse du moteur (`speedKmh` : zoom, voix, recalcul)
+  inconnue (premier point, trou > 4 s depuis la v97 — 10 s avant —, saut) = en mouvement. La vitesse du moteur (`speedKmh` : zoom, voix, recalcul)
   n'en dépend pas. En guidage, un repère d'aire touché ouvre la liste et la fiche courte (`navigation.pickArea`),
   jamais la fiche complète.
 
@@ -341,3 +341,16 @@ description: Règles de la carte, du guidage à l'écran, de la mise en page té
   répété et `watch(false)` sans regarder : aucun effet ; `watch(false)` : `onChange(false)` tout de suite. Réponse
   arrivée après un arrêt : ignorée. Chaque action réservée à l'arrêt relit `parked` au toucher. Guidage : ses propres
   relevés (`watchPosition`), inchangé.
+- v97, relevé trop ancien (`src/lib/fix-age.js`, `FIX_MAX_AGE_MS` = 4 000 ms) = vitesse inconnue = en mouvement :
+  - heure du relevé = heure de réception, horloge de la tablette, jamais `pos.timestamp` ; âge négatif (horloge
+    reculée) = trop ancien ;
+  - hors guidage (`park-source.js`) : à chaque tour de 2 s, même pendant une demande en cours, relevé absent ou de
+    plus de 4 s → tous en mouvement (`onChange(false)` une fois), dernier point oublié (vitesse jamais déduite d'un
+    vieux point) ; `parked` relu à la lecture ; boutons grisés au tour suivant (relevé de 4 à 6 s) ;
+  - guidage (`createParkTracker`) : `fix()` dans `onFix` seulement (jamais dans `render` : recentrer et boussole ne
+    rafraîchissent rien) ; `syncPark()` après chaque relevé et dans `checkSignal` (chaque seconde) : Autres
+    itinéraires, Y aller, Fiche complète, Carburant, Trafic grisés quand la position a plus de 4 s, `onParkChange`
+    seulement s'il change ; `parkedNow()` pour les gardes au toucher et `navigation.parked` ; `navigation.speedKmh`
+    (« Mon avis ») null au-delà de 4 s ; vitesse « à l'arrêt » du moteur déduite sur ≤ 4 s ;
+  - aucune requête GPS de plus en guidage (un getCurrentPosition attendrait la prochaine position du même flux) ;
+    « Signal GPS perdu » (10 s), suivi, recalcul et voix inchangés ; ui-check `silence`.

@@ -59,6 +59,8 @@ adresse d'import unique = compteur, jamais `Date.now()`.
   Hors itinéraire (`NAV`) : détection seulement à ≥ 10 km/h avec une précision ≤ 30 m ; à l'arrêt hors du tracé,
   recalcul seulement proposé (bouton « Recalculer d'ici », `requestReroute`) : l'itinéraire ne change jamais sans
   accord hors d'une vraie sortie de route en roulant.
+- « À l'arrêt » (v97, `fix-age.js`) : relevé de plus de 4 s (`FIX_MAX_AGE_MS`, heure de réception, jamais
+  `pos.timestamp`) = vitesse inconnue = en mouvement, en guidage et hors guidage. Détail : skill `gabarit-interface`.
 - Ponts sans hauteur connue (12a, `bridge-check.js`, copie `data/ponts-osm/` de l'Action « Données OSM », jamais
   précachée) : fiche et carte à l'arrêt seulement, jamais dits à voix haute ni dans le guidage ; « à vérifier ».
   v91 (règle de Timothée, `agglo-zones.js`) : au-dessus d'une autoroute, signalé (moyenne) seulement en zone

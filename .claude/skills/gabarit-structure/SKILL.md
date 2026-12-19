@@ -112,6 +112,10 @@ description: Carte détaillée des fichiers de Gabarit : rôle de chaque module 
   - v96 : `park-source.js` (`createParkSource` : source unique des relevés GPS hors guidage, géolocalisation, minuteurs,
     horloge et microtâches injectés), utilisée par `src/ui/plan-park.js` (`createPlanPark`, interface inchangée, un seul
     écouteur `visibilitychange`) ; tests `tests/park-source.test.js` (faux GPS) ; ui-check `releves`
+  - v97 : `fix-age.js` (`FIX_MAX_AGE_MS` = 4 000 ms, `fixFresh`, `parkOnFix`, `parkedAt`, `createParkTracker` du
+    guidage) : relevé de plus de 4 s = en mouvement ; utilisé par `park-source.js`, `navigation.js` (vitesse « à
+    l'arrêt » déduite sur ≤ 4 s) et `src/ui/navigation.js` ; tests `tests/fix-age.test.js`, ajouts
+    `tests/park-source.test.js` et `tests/navigation.test.js` ; ui-check `silence`
   - phase 12a bis : `weight-convert.js` (Action : voies maxweight / maxweight:hgv en tonnes, drapeau desserte
     hgv=destination|delivery ou maxweight:conditional, mêmes filtrage osmium et cases de 1° que les ponts,
     `data/poids-osm/`, 5 Mo / 30 Mo, simplification 3 → 8 → 20 m si trop gros, chemin 190520091 écrit dans le journal),
