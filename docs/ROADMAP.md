@@ -791,6 +791,20 @@ la même conversation, dans l'ordre indiqué). Phases 7d et 3 : chacune seule, c
   source à l'arrêt confirmé : à l'arrêt tout de suite. Mesure ui-check `releves` (20 s, GPS émulé) : 10 / 20 / 30
   relevés avec 1 / 2 / 3 utilisateurs en v95, 10 / 10 / 10 en v96. Guidage inchangé.
 
+- [x] **Relevé GPS trop ancien = en mouvement (v97)** (R412-6-2) : un relevé de plus de 4 s (`FIX_MAX_AGE_MS` de
+  `src/lib/fix-age.js`, raison en commentaire) = vitesse inconnue = en mouvement, hors guidage et en guidage. Avant :
+  hors guidage, « à l'arrêt » gardé jusqu'à ≈ 12 s après le départ si une réponse GPS tardait (délai 10 s) ; en guidage,
+  gardé sans limite sans nouvelle position. Heure du relevé = heure de réception (horloge de la tablette), jamais
+  `pos.timestamp` (peut être décalé). Hors guidage (`park-source.js`) : à chaque tour de 2 s, même pendant une demande
+  en cours, relevé absent ou trop ancien → tous en mouvement, dernier point oublié ; `parked` relu à la lecture.
+  Guidage (`createParkTracker`, `src/ui/navigation.js`) : état avancé à la réception d'un relevé seulement, contrôle
+  chaque seconde (`checkSignal`), vitesse « à l'arrêt » déduite seulement si le relevé précédent a ≤ 4 s (au lieu de
+  10 s), « Mon avis » refusé au-delà de 4 s. Boutons grisés plus tôt, rien dit, rien de nouveau à l'écran ; suivi de
+  route, recalcul, voix et « Signal GPS perdu » (10 s) inchangés. Aucune requête GPS de plus : dans Chrome, un
+  getCurrentPosition pendant le watchPosition attend la prochaine position du même flux (une connexion par page) ;
+  Chrome Android demande une position toutes les 0,5 s sans distance minimale (code Chromium lu le 19/12/2026).
+  ui-check `silence`. À vérifier sur la tablette : boutons actifs à l'arrêt en guidage, sans clignoter.
+
 - [x] **Phase 7d — Satellite hors de France** (v52)
   Orthophotos ouvertes, codées seulement si conditions lues et tuile réelle + CORS vérifiées (Action « Textes
   officiels », 23/11/2026) : Luxembourg (ACT, CC0), Bruxelles (UrbIS, CC0), Suisse (swisstopo SWISSIMAGE), Espagne

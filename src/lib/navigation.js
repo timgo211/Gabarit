@@ -14,6 +14,7 @@ import {
 import { geoRoadsAll } from './axis-match.js';
 import { roadUnderTruck } from './road-geo.js';
 import { ERROR_KINDS } from './ors-errors.js';
+import { FIX_MAX_AGE_MS } from './fix-age.js';
 import { placeAlongRoute, nextAreas, areaToAnnounce, announceAreaText, AREAS } from './areas-route.js';
 import { zfeAlongRoute, guidanceZfe } from './zfe.js';
 import { prepareGuidanceBans, guidanceBan, banBannerText } from './hgv-bans.js';
@@ -417,10 +418,11 @@ export function updateNavigation(state, fix) {
   }
   if (raw !== null) s.speed = s.speed === null ? raw : s.speed + NAV.SPEED_SMOOTHING * (raw - s.speed);
   const speed = s.speed ?? 0;
-  // Vitesse pour « à l'arrêt » (affichage seulement) : null = inconnue (premier point, trou de plus de 10 s, saut
-  // irréaliste), comptée comme « en mouvement » par parkedState (src/lib/nav-layout.js).
+  // Vitesse pour « à l'arrêt » (affichage seulement) : null = inconnue (premier point, saut irréaliste ; v97 : trou de
+  // plus de 4 s, FIX_MAX_AGE_MS de fix-age.js, au lieu de 10 s : jamais déduite d'un relevé trop ancien), comptée comme
+  // « en mouvement » par parkedState (src/lib/nav-layout.js). La vitesse du suivi (raw, ci-dessus) n'en dépend pas.
   let parkRaw = isNum(fix.speed) && fix.speed >= 0 ? fix.speed : null;
-  if (parkRaw === null && s.lastFix && dt > 0 && dt <= 10) {
+  if (parkRaw === null && s.lastFix && dt > 0 && dt * 1000 <= FIX_MAX_AGE_MS) {
     const moved = haversine(s.lastFix, p);
     parkRaw = moved > Math.max(accuracy, NAV.PARK_DRIFT_MIN_M) ? moved / dt : 0;
     if (parkRaw > NAV.MAX_COMPUTED_SPEED) parkRaw = null;

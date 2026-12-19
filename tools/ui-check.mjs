@@ -749,6 +749,19 @@ async function setGeo(page, { lon, lat, accuracy = 5, speed = null, heading = nu
   await cdps.get(page).send('Emulation.setGeolocationOverride', o);
 }
 
+/**
+ * v97 : position renvoyée chaque seconde jusqu'à l'appel de la fonction rendue, comme le vrai GPS. En guidage, une
+ * position de plus de 4 s = en mouvement (src/lib/fix-age.js), et l'émulation ne donne une position au watchPosition
+ * qu'à chaque setGeo : un scénario qui agit à l'arrêt doit donc continuer d'envoyer des positions.
+ */
+function feedGeo(page, pos) {
+  let on = true;
+  const loop = (async () => {
+    while (on) { await setGeo(page, pos).catch(() => {}); await page.waitForTimeout(1000).catch(() => {}); }
+  })();
+  return async () => { on = false; await loop; };
+}
+
 /** Pousse des positions GPS (vrai guidage) le long d'une ligne, à la vitesse donnée. */
 async function drive(ctx, page, coords, kmh, seconds) {
   const step = kmh / 3.6;
@@ -3884,6 +3897,8 @@ async function guidanceCheck(browser, base) {
       await setGeo(page, { lon: stopAt[0] + (i % 2) * 1e-5, lat: stopAt[1], accuracy: 5, speed: 0 });
       await page.waitForTimeout(1000);
     }
+    // v97 : position renvoyée chaque seconde pendant l'arrêt, comme le vrai GPS (plus de 4 s sans position = en mouvement).
+    const stopFeed = feedGeo(page, { lon: stopAt[0], lat: stopAt[1], accuracy: 5, speed: 0 });
     check(await page.getAttribute('#btn-nav-alt', 'aria-disabled') === 'false', `${label} : « Autres itinéraires » actif à l'arrêt`);
     foot = await footOverlaps(page);
     check(foot.out.length === 0, `${label} : à l'arrêt, rien ne se chevauche`, foot.out.join(' ; '));
@@ -3915,6 +3930,7 @@ async function guidanceCheck(browser, base) {
     check(await page.getAttribute('#btn-nav-overview', 'aria-pressed') === 'true' && /bientôt/.test(await page.textContent('#nav-toast')),
       `${label} : « Y aller » à l'arrêt → vue d'ensemble, « Y aller : bientôt »`);
     check(stats.directions - altReq === reqBefore, `${label} : liste des aires, aucun recalcul`, `${stats.directions - altReq - reqBefore} requête(s)`);
+    await stopFeed();
     await page.click('#btn-nav-recenter');
     if (!(await page.isVisible('#nav-areas'))) await navAreas(page);
     await page.click('#btn-nav-areas-close');
@@ -7087,6 +7103,153 @@ async function parkSourceCheck(browser, base) {
   await ctx.close();
 }
 
+/**
+ * v97 : relevé GPS trop ancien (> 4 s, src/lib/fix-age.js) = vitesse inconnue = en mouvement. 412×900 jour, GPS émulé.
+ * Hors guidage : getCurrentPosition retenu 6 s dans la page (réponse lente, la source attend) → 🚚, Carburant et Mes
+ * signalements grisés quand le relevé a plus de 4 s (au tour suivant : 4 à 6 s), actifs de nouveau 3 s au moins après
+ * le retour des relevés. Guidage : position renvoyée chaque seconde (comme un vrai GPS), puis 6 s sans position →
+ * Autres itinéraires, Carburant et Trafic grisés quand la position a plus de 4 s (contrôle chaque seconde : 4 à 5 s),
+ * actifs de nouveau 3 s au moins après le retour des positions. Immobile avec des relevés réguliers (20 s hors guidage,
+ * 20 s en guidage) : aucun changement d'aria-disabled (aucun clignotement). Temps lus dans la page (performance.now).
+ */
+async function staleFixCheck(browser, base) {
+  const nav = fixture('ors-directions-nav.json');
+  const line = nav.features[0].geometry.coordinates;
+  const P = { lon: line[0][0], lat: line[0][1], accuracy: 5, speed: 0 };
+  const { page, ctx, errors } = await open(browser, base, { width: 412, height: 900, voice: true, directions: () => nav, start: line[0] });
+  await page.waitForSelector('.maplibregl-canvas', { timeout: 15000 });
+  const PLAN = ['#btn-vehicles', '#btn-fuel', '#btn-reports-import'];
+  const GUIDE = ['#btn-nav-alt', '#btn-nav-fuel', '#btn-nav-traffic'];
+  await page.evaluate((sels) => {
+    const g = navigator.geolocation;
+    const gcp = g.getCurrentPosition.bind(g);
+    const watch = g.watchPosition.bind(g);
+    window.__hold = false;
+    window.__held = [];
+    window.__replies = []; // réponses de getCurrentPosition (hors guidage)
+    window.__fixes = []; // positions du watchPosition (guidage)
+    const wrap = (ok, list) => (pos) => { list.push(performance.now()); ok(pos); };
+    g.getCurrentPosition = (ok, err, o) => {
+      const call = () => gcp(wrap(ok, window.__replies), err, o);
+      if (window.__hold) window.__held.push(call); else call();
+    };
+    window.__release = () => { window.__hold = false; const h = window.__held; window.__held = []; for (const c of h) c(); };
+    g.watchPosition = (ok, err, o) => watch(wrap(ok, window.__fixes), err, o);
+    // Changements d'état des boutons, relevés toutes les 50 ms : [heure, sélecteur, aria-disabled].
+    window.__log = [];
+    const last = {};
+    setInterval(() => {
+      for (const sel of sels) {
+        const v = document.querySelector(sel)?.getAttribute('aria-disabled') ?? null;
+        if (v !== last[sel]) { last[sel] = v; window.__log.push([performance.now(), sel, v]); }
+      }
+    }, 50);
+  }, [...PLAN, ...GUIDE]);
+  const pageNow = () => page.evaluate(() => performance.now());
+  const states = (sels) => page.evaluate((l) => l.map((sel) => document.querySelector(sel)?.getAttribute('aria-disabled')), sels);
+  const allAre = async (sels, v) => (await states(sels)).every((x) => x === v);
+  /** Attend l'état ; puis 200 ms pour que le relevé de la page (toutes les 50 ms) l'ait noté. */
+  const waitAll = async (sels, v, ms) => {
+    const end = Date.now() + ms;
+    let ok = false;
+    while (!ok && Date.now() < end) { ok = await allAre(sels, v); if (!ok) await page.waitForTimeout(100); }
+    await page.waitForTimeout(200);
+    return ok && allAre(sels, v);
+  };
+  /** Changements (après le premier relevé de chaque bouton) entre deux heures de la page. */
+  const flips = async (sels, from, to) => (await page.evaluate(() => window.__log))
+    .filter(([t, sel]) => sels.includes(sel) && t > from && t <= to);
+  /** Première heure (après `from`) où le bouton prend la valeur v. */
+  const firstAt = async (sel, v, from) => (await page.evaluate(() => window.__log))
+    .find(([t, s2, x]) => s2 === sel && x === v && t > from)?.[0] ?? null;
+
+  // ───────── Hors guidage : 🚚, Carburant (trajet affiché), Mes signalements (Réglages ouvert) ─────────
+  await setGeo(page, P);
+  await computeRoute(page);
+  await openSettings(page);
+  check(await waitAll(PLAN, 'false', 15000), 'hors guidage, à l\'arrêt : 🚚, Carburant et Mes signalements actifs', JSON.stringify(await states(PLAN)));
+  let t0 = await pageNow();
+  await page.waitForTimeout(20000);
+  let t1 = await pageNow();
+  const quietPlan = await flips(PLAN, t0, t1);
+  const planReplies = (await page.evaluate(() => window.__replies)).filter((t) => t > t0 - 5000 && t <= t1);
+  const replies = planReplies.filter((t) => t > t0).length;
+  const planGap = Math.round(Math.max(0, ...planReplies.slice(1).map((t, i) => t - planReplies[i])));
+  check(quietPlan.length === 0 && replies >= 8, 'hors guidage, immobile, relevés réguliers : aucun clignotement sur 20 s',
+    `${quietPlan.length} changement(s) ${quietPlan.map(([t, sel, v]) => `${sel}=${v}@${Math.round(t - t0)}`).join(' ')}, ${replies} relevés, plus grand écart ${planGap} ms`);
+
+  // Réponse lente : la demande suivante est retenue 6 s (la source attend sa réponse, une à la fois).
+  const n = (await page.evaluate(() => window.__replies)).length;
+  await page.waitForFunction((k) => window.__replies.length > k, n, { timeout: 5000 });
+  await page.waitForTimeout(1500); // retenue avant le tour suivant
+  await page.evaluate(() => { window.__hold = true; });
+  const lastPlan = (await page.evaluate(() => window.__replies)).at(-1);
+  const holdAt = await pageNow();
+  await page.waitForTimeout(6000);
+  const greyPlan = await Promise.all(PLAN.map((sel) => firstAt(sel, 'true', lastPlan)));
+  const agesPlan = greyPlan.map((t) => (t === null ? null : Math.round(t - lastPlan)));
+  check(agesPlan.every((a) => a !== null && a > 4000 && a <= 6500),
+    'hors guidage, plus de relevé : grisés quand le relevé a plus de 4 s (au tour suivant), jamais avant',
+    `âge du relevé au grisage : ${agesPlan.join(' / ')} ms (retenu à +${Math.round(holdAt - lastPlan)} ms)`);
+  check(await allAre(PLAN, 'true'), 'hors guidage, 6 s sans relevé : tout grisé', JSON.stringify(await states(PLAN)));
+  await page.evaluate(() => window.__release());
+  await page.waitForFunction((t) => window.__replies.some((x) => x > t), lastPlan, { timeout: 5000 });
+  const backPlan = (await page.evaluate((t) => window.__replies.find((x) => x > t), lastPlan));
+  check(await waitAll(PLAN, 'false', 10000), 'hors guidage, relevés de retour à l\'arrêt : actifs de nouveau', JSON.stringify(await states(PLAN)));
+  const onPlan = await firstAt('#btn-vehicles', 'false', backPlan);
+  const afterPlan = onPlan === null ? null : Math.round(onPlan - backPlan);
+  check(afterPlan !== null && afterPlan >= 2900 && afterPlan <= 7000, 'hors guidage : actifs 3 s au moins après le premier relevé de retour',
+    `${afterPlan} ms`);
+
+  const saidPlan = await page.evaluate(() => window.__spoken ?? []);
+  check(saidPlan.length === 0, 'hors guidage : rien dit', saidPlan.join(' | '));
+
+  // ───────── Guidage : position renvoyée chaque seconde, comme un vrai GPS ─────────
+  await page.click('#dlg-settings [data-close]');
+  await page.waitForTimeout(300);
+  let stopFeed = feedGeo(page, P);
+  await page.click('#btn-nav-start');
+  await page.waitForSelector('#nav:not([hidden])');
+  check(await waitAll(GUIDE, 'false', 10000), 'guidage, à l\'arrêt : Autres itinéraires, Carburant et Trafic actifs', JSON.stringify(await states(GUIDE)));
+  t0 = await pageNow();
+  await page.waitForTimeout(20000);
+  t1 = await pageNow();
+  const quietNav = await flips(GUIDE, t0, t1);
+  const navFixes = (await page.evaluate(() => window.__fixes)).filter((t) => t > t0 - 5000 && t <= t1);
+  const fixes = navFixes.filter((t) => t > t0).length;
+  const gap = Math.round(Math.max(0, ...navFixes.slice(1).map((t, i) => t - navFixes[i])));
+  check(quietNav.length === 0 && fixes >= 15, 'guidage, immobile, positions chaque seconde : aucun clignotement sur 20 s',
+    `${quietNav.length} changement(s) ${quietNav.map(([t, sel, v]) => `${sel}=${v}@${Math.round(t - t0)}`).join(' ')}, ${fixes} positions, plus grand écart ${gap} ms`);
+
+  // 6 s sans position. Voix comptée d'ici : rien de nouveau dit (silence, retour des positions).
+  const spokenBefore = (await page.evaluate(() => window.__spoken ?? [])).length;
+  await stopFeed();
+  const lastNav = (await page.evaluate(() => window.__fixes)).at(-1);
+  await page.waitForTimeout(6000);
+  const greyNav = await Promise.all(GUIDE.map((sel) => firstAt(sel, 'true', lastNav)));
+  const agesNav = greyNav.map((t) => (t === null ? null : Math.round(t - lastNav)));
+  check(agesNav.every((a) => a !== null && a > 4000 && a <= 5600),
+    'guidage, plus de position : grisés quand la position a plus de 4 s (contrôle chaque seconde), jamais avant',
+    `âge de la position au grisage : ${agesNav.join(' / ')} ms`);
+  check(await allAre(GUIDE, 'true'), 'guidage, 6 s sans position : tout grisé', JSON.stringify(await states(GUIDE)));
+  check(await page.evaluate(() => !/Signal GPS perdu/.test(document.querySelector('#nav')?.textContent ?? '')),
+    'guidage, 6 s sans position : pas encore « Signal GPS perdu » (10 s, inchangé)');
+  stopFeed = feedGeo(page, P);
+  await page.waitForFunction((t) => window.__fixes.some((x) => x > t), lastNav, { timeout: 5000 });
+  const backNav = await page.evaluate((t) => window.__fixes.find((x) => x > t), lastNav);
+  check(await waitAll(GUIDE, 'false', 10000), 'guidage, positions de retour à l\'arrêt : actifs de nouveau', JSON.stringify(await states(GUIDE)));
+  const onNav = await firstAt('#btn-nav-alt', 'false', backNav);
+  const afterNav = onNav === null ? null : Math.round(onNav - backNav);
+  check(afterNav !== null && afterNav >= 2900 && afterNav <= 5500, 'guidage : actifs 3 s au moins après la première position de retour',
+    `${afterNav} ms`);
+  await stopFeed();
+
+  const said = (await page.evaluate(() => window.__spoken ?? [])).slice(spokenBefore);
+  check(said.length === 0, 'guidage : rien dit pendant le silence ni au retour des positions', said.join(' | '));
+  check(errors.length === 0, 'aucune erreur JavaScript', errors.join(' | '));
+  await ctx.close();
+}
+
 const only = process.argv[2];
 try {
   const all = { layout: layoutChecks, long: longTextCheck, satellite: async (b, u) => { await satelliteThemeCheck(b, u); await satelliteBuildingsCheck(b, u); await satelliteAbroadCheck(b, u); }, context: contextLossCheck,
@@ -7098,7 +7261,7 @@ try {
     recommande: recommendedTunnelCheck, autres: otherRoutesCheck, reprise: repriseCheck, camion: truckIconCheck,
     carburant: fuelCheck, trafic: trafficCheck, etapes: stopsCheck, 'ligne-etape': stopLineCheck, historique: historyCheck, limites: ruleLimitsCheck,
     preparation: preparationCheck, suggestions: suggestionsCheck, signalements: reportsCheck, lieux: savedPlacesCheck, ami: reportsShareCheck, partage: gpxShareCheck,
-    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck, profil: profileCheck, releves: parkSourceCheck };
+    repli: axesFallbackCheck, pastille: roadPillCheck, sensibles: sensitiveCheck, lyon: lyonAutoCheck, interdictions: bansCheck, contournement: detourCheck, hauteurs: heightsCheck, reglages: settingsSectionsCheck, 'fiche-infos': tripInfoCheck, profil: profileCheck, releves: parkSourceCheck, silence: staleFixCheck };
   for (const [name, fn] of Object.entries(all)) {
     if (only && only !== name) continue;
     console.log(`\n— ${name}`);

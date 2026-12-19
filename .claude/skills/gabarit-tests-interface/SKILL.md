@@ -244,3 +244,13 @@ test `streets: true` porte une attribution) ; « Autres itinéraires » grisé o
   `renderChoice` borné à l'arrêt ; en roulant 🚚, `#btn-fuel` et `#btn-reports-import` grisés ensemble, actifs ensemble
   à l'arrêt ; page cachée (`visibilityState` remplacé) : 0 relevé, tout grisé ; visible : relevés repris, 🚚 actif.
   Même scénario sur l'arbre v95 pour la mesure « avant » (ses ✘ y sont attendus).
+- `silence` (v97) : 412×900 jour, GPS émulé, `ors-directions-nav.json` ; temps lus dans la page (`performance.now`,
+  `window.__replies` / `window.__fixes` enveloppent getCurrentPosition et watchPosition, `window.__log` note les
+  changements d'aria-disabled toutes les 50 ms ; attendre 200 ms après un état avant de lire le journal). Hors guidage
+  (🚚, `#btn-fuel`, `#btn-reports-import`) : 20 s immobile sans clignoter ; getCurrentPosition retenu 6 s
+  (`window.__hold`, `window.__release()`) → grisés à un âge de 4 à 6,5 s (tour de 2 s), actifs 3 s au moins après le
+  retour. Guidage (`#btn-nav-alt`, `#btn-nav-fuel`, `#btn-nav-traffic`) : `setGeo` chaque seconde (comme le vrai GPS :
+  l'émulation ne donne une position au watchPosition qu'à chaque `setGeo`) ; 20 s sans clignoter ; 6 s sans position
+  → grisés à 4 à 5,6 s, pas de « Signal GPS perdu » ; actifs 3 s au moins après le retour ; rien de nouveau dit.
+- v97 : en guidage, une position de plus de 4 s = en mouvement → un scénario qui attend à l'arrêt doit renvoyer la
+  position chaque seconde (`setGeo` en boucle) avant de toucher un bouton réservé à l'arrêt.
