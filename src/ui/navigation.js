@@ -19,8 +19,8 @@
 // Liste « Aires et parkings PL » (phase 9, liste défilante de la phase 2d) : ouverte par la loupe → « Aires PL »,
 // remplie par le moteur à chaque position (15 aires au plus, dans l'ordre de la route), défilement au doigt, aucune
 // saisie. Toucher une aire : repère mis en évidence et fiche courte ; en roulant, la caméra ne bouge pas. « Y aller »
-// et « Fiche complète » seulement à l'arrêt (parkedState) ; l'itinéraire ne change jamais. Fermée seule après 20 s
-// sans toucher.
+// et « Fiche complète » seulement à l'arrêt (parkedState ; v97 : relevé ≤ 4 s, fix-age.js) ; l'itinéraire ne change
+// jamais. Fermée seule après 20 s sans toucher.
 // Temps de conduite (phase 5, règlement CE 561/2006, aide seulement) : carte d'alerte quand la pause approche ou
 // est dépassée, sinon dans les détails ; à l'arrêt seulement (sous 10 km/h), un bouton « Pas une pause (travail) ».
 
@@ -42,9 +42,10 @@ import {
   resumeNavigation, setNavigationAxes,
 } from '../lib/navigation.js';
 import {
-  systemAlert, guidanceAlerts, splitAlerts, parkedState, followPadding, buttonColumn, speedStatus, traveledUpdate,
+  systemAlert, guidanceAlerts, splitAlerts, followPadding, buttonColumn, speedStatus, traveledUpdate,
   traveledCoords, bannerText, exitLine, maneuverMarks, isLandscape, areaListBox, roadPillBox, LANDSCAPE_COLUMN,
 } from '../lib/nav-layout.js';
+import { createParkTracker, fixFresh } from '../lib/fix-age.js';
 import { roadLabel, keepRefsTogether, shortStreet } from '../lib/road-badge.js';
 import { describeNextArea, nextAreasChanged, areaRowsPlan, AREA_LIST } from '../lib/areas-route.js';
 import { avoidForReroute } from '../lib/zfe.js';
@@ -621,12 +622,9 @@ export function createNavigation(ctx) {
     ui.speedo.classList.toggle('over-rule', sp.overRule); // v57 : règle ambiguë, jamais rouge
     if (s.sim) ui.simOffroad.disabled = s.sim.mode !== 'route' || view.arrived;
 
-    // « Autres itinéraires » : seulement à l'arrêt (sous 5 km/h pendant 3 s).
-    const wasParked = !!s.park?.parked;
-    s.park = parkedState(s.park, view.parkSpeedKmh, Date.now());
-    ui.alt.setAttribute('aria-disabled', String(!s.park.parked));
-    if (wasParked !== s.park.parked) ctx.onParkChange?.(s.park.parked); // v44 : choix d'itinéraire fermé en roulant
-    renderAreaButtons();
+    // « Autres itinéraires » et boutons réservés à l'arrêt : sous 5 km/h pendant 3 s, relevé d'au plus 4 s (v97). L'état
+    // n'avance qu'à la réception d'un relevé (onFix) : un re-rendu (recentrer, boussole) ne le rafraîchit pas.
+    syncPark();
 
     renderAlerts(view);
     renderAreas(view);
@@ -749,9 +747,30 @@ export function createNavigation(ctx) {
     ui.areaCardMore.hidden = !more;
   }
 
-  /** « Y aller » et « Fiche complète » : actifs seulement à l'arrêt (moins de 5 km/h pendant 3 s). */
-  function renderAreaButtons() {
-    const off = String(!s?.park?.parked);
+  /**
+   * v97 : à l'arrêt maintenant = moins de 5 km/h pendant 3 s ET dernier relevé reçu il y a 4 s au plus (fix-age.js) ;
+   * relevé trop ancien = vitesse inconnue = en mouvement.
+   */
+  function parkedNow() {
+    return !!s && s.park.parked(Date.now());
+  }
+
+  /**
+   * v97 : boutons réservés à l'arrêt = état effectif ; onParkChange seulement s'il change (aucun appel en boucle).
+   * Appelé après chaque relevé et chaque seconde (checkSignal) : grisés dès que le relevé a plus de 4 s.
+   */
+  function syncPark() {
+    if (!s) return;
+    const { parked, changed } = s.park.sync(Date.now());
+    const off = String(!parked);
+    if (ui.alt.getAttribute('aria-disabled') !== off) ui.alt.setAttribute('aria-disabled', off);
+    renderAreaButtons(parked);
+    if (changed) ctx.onParkChange?.(parked); // v44 : choix d'itinéraire fermé en roulant
+  }
+
+  /** « Y aller », « Fiche complète », Carburant, Trafic : actifs seulement à l'arrêt (parkedNow). */
+  function renderAreaButtons(parked = parkedNow()) {
+    const off = String(!parked);
     for (const b of [ui.areaGo, ui.areaSheet, ui.fuel, ui.traffic]) if (b && b.getAttribute('aria-disabled') !== off) b.setAttribute('aria-disabled', off);
   }
 
@@ -788,7 +807,7 @@ export function createNavigation(ctx) {
     renderAreaCard();
     layoutGuidance();
     const t = s.areasById?.get(id);
-    if (s.park?.parked && t?.n.lonlat) {
+    if (parkedNow() && t?.n.lonlat) {
       s.follow = false;
       s.overview = false;
       renderFollow();
@@ -831,6 +850,7 @@ export function createNavigation(ctx) {
     if (typeof fix?.lon === 'number' && typeof fix?.lat === 'number' && Number.isFinite(fix.lon) && Number.isFinite(fix.lat)) s.lastFix = [fix.lon, fix.lat];
     s.state = r.state;
     s.view = r.view;
+    s.park.fix(r.view.parkSpeedKmh, Date.now()); // v97 : heure de réception, horloge de la tablette
     s.gpsLost = false;
     if (r.view.onRoute) s.error = '';
     render(r.view);
@@ -897,6 +917,7 @@ export function createNavigation(ctx) {
       s.gpsLost = lost;
       refreshAlerts(s.view);
     }
+    syncPark(); // v97 : relevé de plus de 4 s → boutons réservés à l'arrêt grisés, sans attendre un relevé
   }
 
   // ───────── Boutons ─────────
@@ -1043,7 +1064,7 @@ export function createNavigation(ctx) {
       areasOpen: false, areasCount: Array.isArray(areas) ? areas.length : 0, areasShown: null,
       areasTimer: null, areaPicked: null, areasById: new Map(),
       params, vehicle, view: null, follow: true, overview: false, northUp: false, error: '', gpsLost: false,
-      layer: GUIDANCE_START_LAYER, layerMessage: '', park: null, doneAlong: null,
+      layer: GUIDANCE_START_LAYER, layerMessage: '', park: createParkTracker(), doneAlong: null, // v97
       tollDistance: typeof route.tollDistance === 'number' ? route.tollDistance : undefined,
       searchOpen: false, detailsOpen: false,
       sim: simulate ? createSimulator(route.coordinates, { speedKmh: simulate.speedKmh }) : null,
@@ -1204,14 +1225,14 @@ export function createNavigation(ctx) {
   ui.fuel.addEventListener('click', () => {
     if (!s) return;
     setSearch(false);
-    if (!s.park?.parked) { toast('Disponible à l\'arrêt'); return; }
+    if (!parkedNow()) { toast('Disponible à l\'arrêt'); return; }
     ctx.onFuel?.(s.lastFix ?? s.view?.position ?? null);
   });
   // Phase 10 A : « Trafic » (rangée de la loupe), à l'arrêt seulement ; rien dit, rien dans le guidage.
   ui.traffic?.addEventListener('click', () => {
     if (!s) return;
     setSearch(false);
-    if (!s.park?.parked) { toast('Disponible à l\'arrêt'); return; }
+    if (!parkedNow()) { toast('Disponible à l\'arrêt'); return; }
     ctx.onTraffic?.();
   });
   ui.areasList.addEventListener('click', (e) => {
@@ -1222,13 +1243,13 @@ export function createNavigation(ctx) {
   // Réservés à l'arrêt : en roulant, un message et rien d'autre (jamais de changement d'itinéraire).
   ui.areaGo.addEventListener('click', () => {
     if (!s) return;
-    if (!s.park?.parked) { toast('Disponible à l\'arrêt'); return; }
+    if (!parkedNow()) { toast('Disponible à l\'arrêt'); return; }
     overview();
     toast('Y aller : bientôt'); // v44 : « Autres itinéraires » fonctionne, « Y aller » pas encore
   });
   ui.areaSheet.addEventListener('click', () => {
     if (!s || !s.areaPicked) return;
-    if (!s.park?.parked) { toast('Disponible à l\'arrêt'); return; }
+    if (!parkedNow()) { toast('Disponible à l\'arrêt'); return; }
     ctx.onAreaOpen?.(s.areaPicked);
   });
   ui.voice.addEventListener('click', () => {
@@ -1255,7 +1276,7 @@ export function createNavigation(ctx) {
   // puis recalcul depuis la position reçue vers l'arrivée (app.js, mêmes règles que le calcul de départ).
   ui.alt.addEventListener('click', () => {
     if (!s) return;
-    if (!s.park?.parked) { toast('Disponible à l\'arrêt'); return; }
+    if (!parkedNow()) { toast('Disponible à l\'arrêt'); return; }
     overview();
     const from = s.lastFix ?? s.view?.position ?? null;
     if (ctx.onAlternatives && from) ctx.onAlternatives(from);
@@ -1330,16 +1351,19 @@ export function createNavigation(ctx) {
     get simSpeedKmh() {
       return s?.sim ? s.sim.speedKmh : null;
     },
-    /** À l'arrêt en guidage (parkedState : < 5 km/h pendant 3 s ; vitesse inconnue = en mouvement). */
+    /**
+     * À l'arrêt en guidage (parkedState : < 5 km/h pendant 3 s ; vitesse inconnue = en mouvement ; v97 : relevé de
+     * plus de 4 s = en mouvement, relu à la lecture).
+     */
     get parked() {
-      return !!s?.park?.parked;
+      return parkedNow();
     },
     /**
      * Vitesse du guidage pour « Mon avis » (km/h) : celle du GPS ou déduite des positions ; null si inconnue (pas de
-     * position, premier point sans vitesse) : avis refusé (canReport).
+     * position, premier point sans vitesse ; v97 : relevé de plus de 4 s) : avis refusé (canReport).
      */
     get speedKmh() {
-      return s?.view ? (s.view.parkSpeedKmh ?? null) : null;
+      return s?.view && fixFresh(s.park.at, Date.now()) ? (s.view.parkSpeedKmh ?? null) : null;
     },
     /** Repère d'aire touché sur la carte en guidage : liste et fiche courte, jamais la fiche complète en roulant. */
     pickArea(id) {
